@@ -49,16 +49,33 @@ SessionButton.displayName = "SessionButton";
 
 /**
  * Resume the session this pane remembers without opening the picker: for when the pipe breaks.
- * Restarts the pane's shell and reattaches (sessionrestore.ts reattachPane).
+ * Restarts the pane's shell and reattaches (sessionrestore.ts reattachPane). A pane that remembers
+ * nothing (its session was started where Terminus couldn't see, e.g. `ssh` then `launch`) opens the
+ * picker instead; one pick and it's remembered.
  */
 export const ReattachButton = React.memo(({ blockId, savedHost, savedSession }: SessionButtonProps) => {
     const [busy, setBusy] = React.useState(false);
-    const enabled = !!(savedHost && savedSession) && !busy;
-    const title = savedSession
-        ? `Reattach ${savedSession} @ ${hostDisplayName(savedHost)} (restarts this pane's shell)`
-        : "No session to reattach. Pick one first";
+    const home = useHomeHost();
+    const iconStyle: React.CSSProperties = { width: 24, height: 24, color: "var(--grey-text-color)", fontSize: 12 };
+    if (!(savedHost && savedSession)) {
+        return (
+            <PickSessionButton
+                blockId={blockId}
+                host={home}
+                label={
+                    <span
+                        className="inline-flex items-center justify-center flex-shrink-0 cursor-pointer rounded hover:bg-highlightbg"
+                        style={{ ...iconStyle, opacity: 0.5 }}
+                        title={`No session remembered yet. Click to pick one on ${hostDisplayName(home)}`}
+                    >
+                        <i className="fa-sharp fa-solid fa-recycle" />
+                    </span>
+                }
+            />
+        );
+    }
     const onClick = async () => {
-        if (!enabled) return;
+        if (busy) return;
         setBusy(true);
         try {
             await reattachPane(blockId);
@@ -68,18 +85,9 @@ export const ReattachButton = React.memo(({ blockId, savedHost, savedSession }: 
     };
     return (
         <span
-            className={
-                "inline-flex items-center justify-center flex-shrink-0 rounded" +
-                (enabled ? " cursor-pointer hover:bg-highlightbg" : "")
-            }
-            style={{
-                width: 24,
-                height: 24,
-                color: "var(--grey-text-color)",
-                opacity: savedSession ? 1 : 0.35,
-                fontSize: 12,
-            }}
-            title={title}
+            className={"inline-flex items-center justify-center flex-shrink-0 rounded" + (busy ? "" : " cursor-pointer hover:bg-highlightbg")}
+            style={iconStyle}
+            title={`Reattach ${savedSession} @ ${hostDisplayName(savedHost)} (restarts this pane's shell)`}
             onClick={onClick}
         >
             <i className={"fa-sharp fa-solid fa-recycle" + (busy ? " fa-spin" : "")} />

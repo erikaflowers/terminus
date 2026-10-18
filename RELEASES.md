@@ -2,6 +2,14 @@
 
 Tags are `terminus-v<version>` (the repo also carries upstream Wave's `v0.14.x` tags).
 
+## 0.15.1 — unreleased: the session is the agent
+
+- **The session picks the agent.** Attaching a pane to a crew session (or a copy like `manu-ledger`) shows that agent's avatar, name, color, theme and background. The separate agent dropdown is gone; the badge is display only.
+- **Agent looks live on home.** Each agent's theme and background are kept on the Mini (`~/.config/terminus/agent-looks.json`), written through on every edit and re-read about once a minute, so every Mac shows an agent the same way. Avatars load from the Mini when this Mac has no portraits.
+- **Reattach (♻, before Restart shell).** Restarts the pane's shell and attaches its remembered session, for a broken pipe. A pane that remembers nothing opens the picker instead.
+- **Auto-resume on start.** At a pane's first prompt after Terminus or a tab starts, a remembered session that is running on home is attached (attach-only, typed at the prompt, retrying home for up to 3 s). This loosens 0.15.0's "panes never connect on their own" without bringing back its harms: it never creates a session, never replaces the shell, and never fires again in that pane, so a deliberate detach stays detached. If anything fails the pane stays as it was and prints a dimmed `[Terminus]` line saying who was last.
+- Attached panes switch sessions in place (by recorded client tty).
+
 ## 0.15.0 — 2026-10-06 (`terminus-v0.15.0`): Home sessions
 
 The Mac Mini is home: it holds the tmux/agent sessions and every Terminus is a window onto it.

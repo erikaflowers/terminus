@@ -127,6 +127,10 @@ export function noteCommandDone(blockId: string, exitCode: number | null) {
 
 /** The pane's shell drew its prompt: whatever was attached has detached. */
 export function notePrompt(blockId: string) {
+    if (!autoResumeSeen.has(blockId)) {
+        autoResumeSeen.add(blockId);
+        void autoResumePane(blockId);
+    }
     const was = globalStore.get(getAttachedAtom(blockId));
     if (was == null) {
         return;
@@ -280,6 +284,73 @@ export async function reattachPane(blockId: string): Promise<string | null> {
     const err = await attachPane(blockId, host, session);
     globalStore.set(getAttachErrorAtom(blockId), err);
     return err;
+}
+
+// --- Auto-resume on start ---
+//
+// When Terminus (or a tab) starts, a pane that remembers a session tries it once, at its first
+// prompt: if the session is running on home, it attaches the usual way (attach-only, typed at the
+// prompt; never creates a session, never replaces the shell). Later prompts never trigger it, so
+// detaching on purpose or Restart shell stays put. Any problem leaves the pane as it was (the
+// session bar still offers Attach / Pick) and prints one line in the pane saying who was last.
+
+const AutoResumeGraceMs = 3000; // keep retrying home this long, for a slow or still-waking network
+const AutoResumeWindowMs = 60_000; // "on start": only prompts this soon after this tab loaded
+const loadedAt = Date.now();
+const autoResumeSeen = new Set<string>();
+
+/** Print a line in the pane itself. Local to the screen only: nothing reaches the shell's input. */
+function printInPane(blockId: string, text: string) {
+    const vm = getBlockComponentModel(blockId)?.viewModel as any;
+    vm?.termRef?.current?.terminal?.write(`\r\n\x1b[2m[Terminus] ${text}\x1b[0m\r\n`);
+}
+
+async function autoResumePane(blockId: string): Promise<void> {
+    try {
+        if (Date.now() - loadedAt > AutoResumeWindowMs) {
+            return;
+        }
+        const meta = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
+        const host = meta?.["session:host"] as string;
+        const session = meta?.["session:tmux"] as string;
+        if (!host || !session || meta?.["session:off"] || isMatildabot(session)) {
+            return;
+        }
+        if (pendingAttach.has(blockId) || globalStore.get(getAttachedAtom(blockId)) != null) {
+            return; // something already attached or is attaching it (Crew Attach, a pick)
+        }
+        const where = `${session} @ ${hostDisplayName(host)}`;
+        const deadline = Date.now() + AutoResumeGraceMs;
+        let sessions = await listSessions(host);
+        while (sessions == null && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 500));
+            sessions = await listSessions(host);
+        }
+        if (sessions == null) {
+            printInPane(blockId, `Couldn't reach ${hostDisplayName(host)} to resume. Last session: ${where}.`);
+            return;
+        }
+        if (!sessions.some((s) => s.name === session)) {
+            printInPane(blockId, `Last session ${where} isn't running.`);
+            return;
+        }
+        // the user may have started something meanwhile: then leave the pane alone
+        const now = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
+        if (now?.["session:tmux"] !== session || globalStore.get(getAttachedAtom(blockId)) != null) {
+            return;
+        }
+        const status = shellStatusAtom(blockId);
+        if (status && globalStore.get(status) === "running-command") {
+            printInPane(blockId, `Didn't resume ${where}: this pane is busy.`);
+            return;
+        }
+        const err = await attachPane(blockId, host, session);
+        if (err) {
+            printInPane(blockId, `Couldn't resume ${where}: ${err}`);
+        }
+    } catch (e) {
+        console.warn("[auto-resume] failed", blockId, e);
+    }
 }
 
 async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
