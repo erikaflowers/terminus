@@ -37,8 +37,9 @@ async function loadFactory() {
   finally { fxBusy = false; }
 }
 setInterval(() => {
-  if (view !== 'factory' || document.hidden) return;
-  const every = Act.settling() ? 400 : Feed.live ? 5000 : 2000;
+  if (document.hidden) return;
+  // Off the Factory, still refresh now and then so the sidebar's count stays right.
+  const every = view !== 'factory' ? 15000 : Act.settling() ? 400 : Feed.live ? 5000 : 2000;
   if (Date.now() - fxLastPoll >= every) { fxLastPoll = Date.now(); loadFactory(); }
 }, 200);
 

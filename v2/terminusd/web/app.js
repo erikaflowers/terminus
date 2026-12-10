@@ -217,25 +217,94 @@ function groups() {
   return [...g.entries()].sort((a, b) => (a[0] === 'Crew' ? -1 : b[0] === 'Crew' ? 1 : a[0].localeCompare(b[0])));
 }
 
-function renderNav() {
+// ── Sidebar: a live, miniature Factory ────────────────────────────────────────
+// Pinned agents stay on top in the order she pinned them. Everyone else floats by activity: needs-you
+// first, then whoever did something most recently. Rows are keyed and glide to new places (FLIP), and
+// the list never reorders while the pointer is over it, so nothing jumps under a click.
+const PINS = 'terminus.pins';
+const pinKey = (s) => s.tmux || s.id;              // tmux name survives /clear (new session id)
+const pins = () => { try { return JSON.parse(localStorage.getItem(PINS) || '[]'); } catch { return []; } };
+function togglePin(s) {
+  const L = pins(), k = pinKey(s), i = L.indexOf(k);
+  if (i >= 0) L.splice(i, 1); else L.push(k);
+  try { localStorage.setItem(PINS, JSON.stringify(L)); } catch {}
+  navHeld = false; renderNav(true);
+}
+let navHeld = false; // pointer over the list: hold the order
+function activityAt(s) {
+  if (s.state === 'working') return Date.now();
+  return s.lastAt ? Date.parse(s.lastAt) : 0;
+}
+function navOrder() {
+  const P = pins(), list = (host?.sessions ?? []).slice();
+  const pinned = P.map((k) => list.find((s) => pinKey(s) === k)).filter(Boolean);
+  const rest = list.filter((s) => !pinned.includes(s)).sort((a, b) =>
+    (a.state === 'waiting' ? 0 : 1) - (b.state === 'waiting' ? 0 : 1) || activityAt(b) - activityAt(a));
+  return { pinned, rest };
+}
+
+function renderNav(force) {
   $('go-home').classList.toggle('active', view === 'map');
   $('go-factory').classList.toggle('active', view === 'factory');
   const nq = typeof queue === 'function' && fx ? queue().items.length : 0;
   $('go-factory').querySelector('.nav-n').textContent = nq ? String(nq) : '';
   $('go-projects').classList.toggle('active', view === 'projects' || view === 'project');
   if (!host) return;
-  const waiting = host.sessions.filter((s) => s.state === 'waiting');
-  let h = '';
-  if (waiting.length) h += `<div class="nav-label">Needs you</div>` + waiting.map(navItem).join('');
-  for (const [name, list] of groups()) h += `<div class="nav-label">${esc(name)}</div>` + list.map(navItem).join('');
+  const nav = $('nav');
+  if (!nav._bound) {
+    nav._bound = true;
+    nav.addEventListener('pointerenter', () => { navHeld = true; });
+    nav.addEventListener('pointerleave', () => { navHeld = false; renderNav(); });
+  }
+  const { pinned, rest } = navOrder();
+  // Labels and rows in order; each row element is reused by key so it can glide.
+  const want = [];
+  if (pinned.length) want.push({ label: 'Pinned' });
+  for (const s of pinned) want.push({ s, pin: true });
+  want.push({ label: rest.some((s) => s.state !== 'idle') ? 'Live' : 'Agents' });
+  for (const s of rest) want.push({ s });
+  const old = new Map([...nav.querySelectorAll('[data-k]')].map((el) => [el.dataset.k, el]));
+  const first = new Map([...old].map(([k, el]) => [k, el.getBoundingClientRect().top]));
+  const els = want.map((w) => {
+    const k = w.label ? 'label:' + w.label : 'row:' + w.s.id;
+    let el = old.get(k);
+    if (!el) { el = document.createElement(w.label ? 'div' : 'a'); el.dataset.k = k; }
+    if (w.label) { el.className = 'nav-label'; el.textContent = w.label; }
+    else navRow(el, w.s, !!w.pin);
+    old.delete(k);
+    return el;
+  });
+  for (const el of old.values()) if (!el.classList.contains('nav-panes')) el.remove();
+  // Hold the order while she's pointing at the list (contents still update in place).
+  const sameOrder = els.every((el, i) => nav.children[i] === el);
+  if (!sameOrder && (!navHeld || force)) {
+    els.forEach((el, i) => { if (nav.children[i] !== el) nav.insertBefore(el, nav.children[i] || null); });
+    for (const el of els) {
+      const was = first.get(el.dataset.k); if (was == null) continue;
+      const dy = was - el.getBoundingClientRect().top;
+      if (Math.abs(dy) > 1) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+  } else if (!sameOrder) for (const el of els) if (!el.parentNode) nav.appendChild(el);
+  // Other tmux panes stay at the bottom, folded.
   const panes = host.panes.filter((p) => p.command !== 'zsh' && p.command !== 'bash');
-  if (panes.length) h += `<div class="nav-label">Other panes</div>` + panes.map((p) => `<div class="nav-pane"><span>${esc(p.session)}</span><b>${esc(p.windowName)} · ${esc(p.command)}</b></div>`).join('');
-  $('nav').innerHTML = h;
+  let pe = nav.querySelector('.nav-panes');
+  if (!pe) { pe = document.createElement('details'); pe.className = 'nav-panes'; pe.dataset.k = 'panes'; }
+  setHTML(pe, panes.length ? `<summary class="nav-label">Other panes · ${panes.length}</summary>` + panes.map((p) => `<div class="nav-pane"><span>${esc(p.session)}</span><b>${esc(p.windowName)} · ${esc(p.command)}</b></div>`).join('') : '');
+  nav.appendChild(pe);
 }
-function navItem(s) {
-  const sub = s.title || s.nowDoing || s.cwd;
-  const extra = s.tmux && !s.tmux.toLowerCase().startsWith(s.agentKey) ? ` <span style="opacity:.6">· ${esc(s.tmux)}</span>` : '';
-  return `<a class="nav-item ${s.id === current ? 'active' : ''}" href="#s=${s.id}">${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}</span><span class="sub">${esc(sub)}</span></span></a>`;
+function navRow(el, s, pinned) {
+  el.className = `nav-item nav-live ${s.state}${s.id === current ? ' active' : ''}${pinned ? ' pinned' : ''}`;
+  el.href = '#s=' + s.id;
+  const extra = s.tmux && !s.tmux.toLowerCase().startsWith(s.agentKey) ? ` <span class="nav-tmux">· ${esc(s.tmux)}</span>` : '';
+  const out = (s.subagents ?? []).filter((x) => x.running).length;
+  const sub = s.state === 'waiting' ? `<span class="nav-q">Needs you${s.prompt ? ': ' + esc(parsePrompt(s.prompt).question.slice(0, 80)) : ''}</span>`
+    : s.state === 'working' ? `⟳ ${esc(s.nowDoing || 'Working…')}`
+    : esc((s.lastText || s.title || s.cwd).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 100));
+  const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
+  const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}</span><span class="sub">${sub}</span></span>
+    <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
+    <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '◆' : '◇'}</button></span>`;
+  if (setHTML(el, html)) el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(host.sessions.find((x) => x.id === s.id) || s); };
 }
 
 function renderHome() {
