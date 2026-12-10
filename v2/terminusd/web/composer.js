@@ -78,15 +78,133 @@ const dur = (ms) => { const m = Math.floor((ms || 0) / 60000); return m >= 60 ? 
 const eta = (min) => (min == null ? '' : min >= 60 ? `~${Math.floor(min / 60)}h ${min % 60}m` : min > 0 ? `~${min}m` : 'soon');
 function meter(p) { const n = Math.max(0, Math.min(10, Math.round(p / 10))); return `<span class="meter ${pctCls(p)}"><i style="width:${n * 10}%"></i></span>`; }
 
+// Mode: the chip shows what Claude Code reports. A click opens a menu; Shift+Tab steps the *target*,
+// so quick presses add up to "n steps on" instead of n blind keystrokes. driveMode() asks the host to
+// walk there (it reads the mode after each press) and repeats if the target moved meanwhile.
+const CYCLE = ['bypass', 'auto', 'manual', 'acceptEdits', 'plan'];
+function modeCycle() {
+  // The host learns the real cycle when it walks all the way round (asked for a mode that isn't
+  // offered); until then assume Claude Code's usual order.
+  if (convo?.modesFull?.length >= 2) return convo.modesFull;
+  const cur = convo?.chrome?.mode?.id;
+  const base = cur === 'default' ? ['default', 'acceptEdits', 'plan'] : CYCLE.slice();
+  if (cur && !base.includes(cur)) base.push(cur);
+  return base;
+}
+const modeIntent = { target: null, sid: null, running: false };
+function currentMode() { return convo?.chrome?.mode?.id || null; }
+function requestMode(target, el) {
+  if (!convo || !target) return;
+  if (modeIntent.sid !== convo.id) { modeIntent.target = null; modeIntent.sid = convo.id; }
+  modeIntent.target = target === currentMode() && !modeIntent.running ? null : target;
+  renderStatus();
+  // A short wait first, so a burst of presses becomes one trip to the host.
+  clearTimeout(modeIntent.timer);
+  if (modeIntent.target && !modeIntent.running) modeIntent.timer = setTimeout(() => { if (!modeIntent.running) driveMode(el); }, 220);
+}
+function stepMode(el) {
+  const cyc = modeCycle();
+  const from = (modeIntent.sid === convo?.id && modeIntent.target) || currentMode();
+  const i = cyc.indexOf(from);
+  requestMode(cyc[(i + 1) % cyc.length], el);
+}
+async function driveMode(el) {
+  const c = convo;
+  modeIntent.running = true;
+  try {
+    await act(`${c.id}:mode`, async () => {
+      let guard = 0;
+      while (convo === c && modeIntent.target && modeIntent.target !== currentMode() && guard++ < 4) {
+        const want = modeIntent.target;
+        const r = await api(`api/session/${c.id}/mode`, { mode: want });
+        if (r.chrome) c.chrome = r.chrome;
+        if (!r.ok && r.seen?.length > 1) c.modesFull = r.seen;
+        if (!r.ok) { flash(`${MODE[want]?.label || want} isn't available in this session.`); modeIntent.target = null; break; }
+        if (modeIntent.target === want) modeIntent.target = null;
+        renderStatus();
+      }
+    }, { label: 'Changing mode', el });
+  } catch (e) { flash(`Mode not changed: ${e.message}`); modeIntent.target = null; }
+  finally { modeIntent.running = false; renderStatus(); }
+}
+function openModeMenu(anchor) {
+  const cur = currentMode(), tgt = modeIntent.target;
+  const html = `<div class="pop-head">Permission mode <span class="dim">Shift+Tab steps through these</span></div>` +
+    modeCycle().map((id) => { const m = MODE[id] || { label: id, tip: '' };
+      return `<button class="pop-item ${id === cur ? 'cur' : ''} ${id === tgt ? 'is-traversing' : ''}" data-mode="${id}"><span class="sb-chip mode ${m.cls || ''}">${id === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}</span><span class="pop-desc">${esc(m.tip)}</span>${id === cur ? '<span class="tick">✓</span>' : ''}</button>`; }).join('');
+  openPopover(anchor, html, (pop) => {
+    for (const b of pop.querySelectorAll('[data-mode]')) b.onclick = () => { closePopover(); requestMode(b.dataset.mode, anchor); };
+  }, 'mode');
+}
+
+// Model and effort: one menu. Both change *this session only* (the host uses Claude Code's "s"),
+// never your default. Pessimistic: the chip changes when the status line reports the new value.
+async function openModelMenu(anchor) {
+  if (!convo) return;
+  const c = convo;
+  const st = c.status || {};
+  const working = c.session?.state !== 'idle';
+  const draw = (models, efforts) => `<div class="pop-head">Model <span class="dim">this session only</span></div>` +
+    (working ? `<div class="pop-note">${esc(c.session?.agent || 'The agent')} is ${c.session?.state === 'waiting' ? 'waiting on a question' : 'working'}. Model and effort change once it's idle.</div>` : '') +
+    (models ? models.map((m) => { const cur = sameModel(m, st.model);
+      return `<button class="pop-item ${cur ? 'cur' : ''}" data-model="${esc(m.name)}" ${working ? 'disabled' : ''}><b>${esc(m.name)}</b><span class="pop-desc">${esc(m.desc || '')}</span>${cur ? '<span class="tick">✓</span>' : ''}</button>`; }).join('') : '<div class="pop-note"><span class="spinner"></span> Loading…</div>') +
+    `<div class="pop-head">Effort</div><div class="pop-seg">${(efforts || ['low', 'medium', 'high', 'xhigh', 'max']).map((e) => `<button data-effort="${e}" class="${e === st.effort ? 'cur' : ''}" ${working ? 'disabled' : ''}>${e}</button>`).join('')}</div>` +
+    `<div class="pop-foot"><button class="btn sm ghost" data-cmd="/fast">${st.fast ? 'Fast mode off' : 'Fast mode on'}</button><button class="btn sm ghost" data-cmd="/model">Full menu…</button></div>`;
+  const bind = (pop) => {
+    for (const b of pop.querySelectorAll('[data-model]')) b.onclick = () => chooseModel(b.dataset.model, b, pop);
+    for (const b of pop.querySelectorAll('[data-effort]')) b.onclick = () => chooseEffort(b.dataset.effort, b, pop);
+    for (const b of pop.querySelectorAll('[data-cmd]')) b.onclick = () => { closePopover(); sendCommand(b.dataset.cmd); };
+  };
+  let pop = openPopover(anchor, draw(null), bind, 'model');
+  try {
+    const d = await api(`api/session/${c.id}/models`);
+    if (popoverFor !== 'model') return;
+    pop.innerHTML = draw(d.models, d.efforts); bind(pop);
+  } catch (e) { pop.querySelector('.pop-note')?.replaceChildren(document.createTextNode(`Couldn't load: ${e.message}`)); }
+}
+function sameModel(m, statusModel) {
+  if (!statusModel) return false;
+  return m.name === statusModel || (/^Default/.test(m.name) && false);
+}
+async function chooseModel(name, btn, pop) {
+  const c = convo;
+  pop.classList.add('locked'); btn.classList.add('is-traversing');
+  try {
+    const r = await act(`${c.id}:model`, () => api(`api/session/${c.id}/model`, { model: name }), {
+      label: `Switching to ${name}`, el: btn,
+      settle: (r) => r?.needsConfirm || (convo === c && (/^Default/.test(name) ? Date.now() - (c.status?.at || 0) < 4000 : c.status?.model === name)),
+      settleMs: 6000,
+      onTimeout: () => flash(`Asked for ${name}; Claude Code hasn't shown it yet. It shows on the next reply.`, true),
+    });
+    closePopover();
+    if (r?.needsConfirm) { flash(`Claude Code wants a yes first: switching re-reads the whole conversation (slower, more tokens). Answer above.`, true); setTimeout(loadConvo, 150); }
+  } catch (e) { pop.classList.remove('locked'); btn.classList.remove('is-traversing'); flash(`Model not changed: ${e.message}`); if (e.code === 'picker') openTerm(true); }
+}
+async function chooseEffort(level, btn, pop) {
+  const c = convo;
+  pop.classList.add('locked'); btn.classList.add('is-traversing');
+  try {
+    await act(`${c.id}:model`, () => api(`api/session/${c.id}/effort`, { effort: level }), {
+      label: `Effort ${level}`, el: btn,
+      settle: () => convo === c && c.status?.effort === level, settleMs: 6000,
+      onTimeout: () => flash(`Asked for ${level} effort; it shows once Claude Code redraws.`, true),
+    });
+    closePopover();
+  } catch (e) { pop.classList.remove('locked'); btn.classList.remove('is-traversing'); flash(`Effort not changed: ${e.message}`); }
+}
+
 function renderStatus() {
   const el = $('statusbar'); if (!el || !convo) return;
   const st = convo.status, ch = convo.chrome;
   const parts = [];
+  const sid = convo.id;
   if (ch?.mode) {
-    const m = MODE[ch.mode.id] || { label: ch.mode.label, cls: 'm-manual', tip: ch.mode.label };
-    parts.push(`<button class="sb-chip mode ${m.cls}" data-act="mode" title="${esc(m.tip)} · click or Shift+Tab to cycle">${ch.mode.id === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}</button>`);
+    const cur = ch.mode.id;
+    const m = MODE[cur] || { label: ch.mode.label, cls: 'm-manual', tip: ch.mode.label };
+    const tgt = modeIntent.sid === sid && modeIntent.target && modeIntent.target !== cur ? MODE[modeIntent.target] : null;
+    parts.push(`<button class="sb-chip mode ${m.cls}${Act.cls(sid + ':mode')}" data-act="mode" data-pop="1" title="${esc(m.tip)} · click to choose, Shift+Tab to step">${cur === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}${tgt ? ` <span class="to">→ ${esc(tgt.label)}</span>` : ''}</button>`);
   }
-  if (st?.model) parts.push(`<button class="sb-chip" data-act="model" title="Switch model (/model)">${esc(st.model)}${st.effort ? ` <span class="dim">· ${esc(st.effort)}</span>` : ''}${st.fast ? ' ⚡' : ''}</button>`);
+  if (st?.model) parts.push(`<button class="sb-chip${Act.cls(sid + ':model')}" data-act="model" data-pop="1" title="Model and effort for this session">${esc(st.model)}${st.effort ? ` <span class="dim">· ${esc(st.effort)}</span>` : ''}${st.fast ? ' ⚡' : ''}</button>`);
   if (st?.ctx) parts.push(`<span class="sb-item" title="Context used: ${st.ctx.tokens.toLocaleString()} of ${st.ctx.size.toLocaleString()} tokens${st.ctx.etaMin != null ? ' · full in ' + eta(st.ctx.etaMin) + ' at this rate' : ''}">ctx ${meter(st.ctx.pct)} <b class="${pctCls(st.ctx.pct)}">${st.ctx.pct}%</b>${st.ctx.over200k ? ' <span class="warmtxt">200k+</span>' : ''}${st.ctx.etaMin != null ? ` <span class="dim">cmp ${eta(st.ctx.etaMin)}</span>` : ''}</span>`);
   const L = st?.limits || {};
   const lim = [['5h', L.five], ['7d', L.seven]].filter(([, v]) => v).map(([k, v]) => `<span title="${k} usage limit · resets in ${countdown(v.resetsAt)}">${k} <b class="${pctCls(v.pct)}">${v.pct}%</b><span class="dim"> ${countdown(v.resetsAt)}</span></span>`);
@@ -94,57 +212,99 @@ function renderStatus() {
   if (st?.cost) parts.push(`<span class="sb-item dim" title="Session time · lines added/removed">${dur(st.cost.ms)} · <span class="add">+${st.cost.added}</span>/<span class="del">−${st.cost.removed}</span></span>`);
   if (ch?.notice) parts.push(`<span class="sb-item notice" title="From Claude Code">${esc(ch.notice)}</span>`);
   const stale = st && Date.now() - st.at > 10 * 60e3 && convo.session?.state !== 'working';
-  el.innerHTML = `<div class="sb-left">${parts.join('')}${stale ? '<span class="sb-item dim" title="Claude Code redraws its status line when something happens">as of ' + esc(ago(new Date(st.at).toISOString())) + '</span>' : ''}</div>
-    <div class="sb-right"><button class="sb-chip termbtn ${termOpen ? 'on' : ''}" data-act="term" title="Show the terminal itself (keys go straight to it)">⌨ Terminal</button></div>`;
-  for (const b of el.querySelectorAll('[data-act]')) b.onclick = () => statusAct(b.dataset.act);
+  const html = `<div class="sb-left">${parts.join('')}${stale ? '<span class="sb-item dim" title="Claude Code redraws its status line when something happens">as of ' + esc(ago(new Date(st.at).toISOString())) + '</span>' : ''}</div>
+    <div class="sb-right"><span class="sb-sync" title="When this bar last heard from the host"></span><button class="sb-chip termbtn ${termOpen ? 'on' : ''}" data-act="term" title="Show the terminal itself (keys go straight to it)">⌨ Terminal</button></div>`;
+  if (setHTML(el, html)) for (const b of el.querySelectorAll('[data-act]')) b.onclick = () => statusAct(b.dataset.act, b);
 
   // What Claude Code is doing right now, and anything sitting in its own input box.
   const live = $('livebar');
   if (live) {
     let h = '';
     if (ch?.spinner && convo.session?.state === 'working') h += `<span class="spin-txt"><span class="spinner"></span>${esc(ch.spinner)}</span>`;
-    if (ch?.input?.text) h += `<span class="boxwarn">The terminal's input box has text: <code>${esc(ch.input.text.length > 80 ? ch.input.text.slice(0, 79) + '…' : ch.input.text)}</code>
-      <button class="btn sm ghost" data-box="pull">Move it here</button><button class="btn sm ghost" data-box="clear">Clear it</button></span>`;
+    if (ch?.input?.text) h += `<span class="boxwarn${Act.cls(sid + ':box')}">The terminal's input box has text: <code>${esc(ch.input.text.length > 80 ? ch.input.text.slice(0, 79) + '…' : ch.input.text)}</code>
+      <button class="btn sm ghost" data-box="pull" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Move it here</button><button class="btn sm ghost" data-box="clear" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Clear it</button></span>`;
     else if (ch?.input?.suggestion && !$('msg')?.value && convo.session?.state === 'idle') h += `<span class="suggest" title="Claude Code's suggested next prompt">Suggested: <code>${esc(ch.input.suggestion.slice(0, 100))}</code><button class="btn sm ghost" data-box="suggest">Use it</button></span>`;
     else if (ch?.input?.shell) h += `<span class="boxwarn">The terminal is in shell mode (!). Messages will leave it first unless they start with !.</span>`;
-    live.innerHTML = h; live.hidden = !h;
-    for (const b of live.querySelectorAll('[data-box]')) b.onclick = () => boxAct(b.dataset.box);
+    if (setHTML(live, h)) for (const b of live.querySelectorAll('[data-box]')) b.onclick = () => boxAct(b.dataset.box, b);
+    live.hidden = !h;
   }
   // A menu has the keyboard (and it isn't a question the prompt card already handles): open the terminal.
-  const picker = !!ch?.picker && convo.session?.state !== 'waiting';
+  // Not while Terminus itself is driving a menu (model/effort): that one closes by itself.
+  const driving = Act.busy(sid + ':model') || Act.busy(sid + ':mode');
+  const picker = !!ch?.picker && convo.session?.state !== 'waiting' && !driving;
   if (picker && !convo.pickerSeen) { convo.pickerSeen = true; if (!termOpen) openTerm(true); }
   if (!picker && convo.pickerSeen) { convo.pickerSeen = false; if (termAuto) closeTerm(); }
   const ta = $('msg'); if (ta) ta.closest('.composer')?.classList.toggle('blocked', picker);
+  renderSendState();
 }
 
-async function statusAct(a) {
-  if (a === 'mode') return key('BTab');
-  if (a === 'model') return sendCommand('/model');
+/** The Send and Stop buttons reflect their own round trips. */
+function renderSendState() {
+  if (!convo) return;
+  const sid = convo.id;
+  const send = $('send'), stop = $('stop');
+  if (send) {
+    const p = Act.phase(sid + ':send');
+    send.disabled = !!p;
+    send.classList.toggle('is-traversing', p === 'traversing');
+    send.textContent = p ? 'Sending…' : 'Send';
+  }
+  if (stop) {
+    const p = Act.phase(sid + ':stop');
+    stop.hidden = convo.session?.state !== 'working' && !p;
+    stop.disabled = !!p;
+    stop.classList.toggle('is-settling', !!p);
+    stop.textContent = p ? 'Stopping…' : 'Stop';
+  }
+}
+
+async function statusAct(a, el) {
+  if (a === 'mode') return openModeMenu(el);
+  if (a === 'model') return openModelMenu(el);
   if (a === 'term') return termOpen ? closeTerm() : openTerm(false);
 }
 
-async function boxAct(a) {
+/** Stop (Esc): locked until the agent is seen to stop, so repeated presses don't pile up Escs. */
+function stopAgent(el) {
+  if (!convo) return;
+  const c = convo;
+  return act(`${c.id}:stop`, () => api(`api/session/${c.id}/key`, { key: 'Escape' }), {
+    label: 'Stopping', el,
+    settle: () => convo !== c || c.session?.state !== 'working', settleMs: 5000,
+    onTimeout: () => flash('Esc sent, but it still looks busy. Open the Terminal to see what it\'s doing.'),
+  }).catch((e) => flash(`Didn't reach the session: ${e.message}`));
+}
+
+async function boxAct(a, el) {
   const ch = convo?.chrome;
   if (a === 'suggest' && ch?.input?.suggestion) { const ta = $('msg'); ta.value = ch.input.suggestion; autosize(); saveDraftNow(); ta.focus(); return; }
   if (!ch?.input?.text) return;
+  const c = convo;
   const lines = ch.input.text.split('\n').length;
   const keys = [];
   for (let i = 0; i < lines; i++) keys.push({ k: 'C-e' }, { k: 'C-u' }, { k: 'BSpace' });
-  if (a === 'pull') {
-    const ta = $('msg');
-    ta.value = ta.value ? ta.value.replace(/\s*$/, '\n') + ch.input.text : ch.input.text;
-    autosize(); saveDraftNow();
-  }
-  try { await api(`api/session/${convo.id}/keys`, { keys }); setTimeout(loadConvo, 300); }
-  catch (e) { flash(`Didn't reach the session: ${e.message}`); }
+  const text = ch.input.text;
+  try {
+    await act(`${c.id}:box`, () => api(`api/session/${c.id}/keys`, { keys }), {
+      label: 'Clearing the terminal box', el,
+      settle: () => !c.chrome?.input?.text, settleMs: 3000,
+    });
+    if (a === 'pull') {   // only after the terminal let go of it, so the text is never in two places
+      const ta = $('msg');
+      ta.value = ta.value ? ta.value.replace(/\s*$/, '\n') + text : text;
+      autosize(); saveDraftNow();
+    }
+  } catch (e) { flash(`Didn't reach the session: ${e.message}`); }
 }
 
 /** Run a slash command; if it opens a menu, the terminal drawer follows it. */
 async function sendCommand(cmd) {
+  const c = convo; if (!c) return;
   try {
-    await api(`api/session/${convo.id}/send`, { text: cmd });
+    const r = await act(`${c.id}:send`, () => api(`api/session/${c.id}/send`, { text: cmd }), { label: `Running ${cmd}` });
+    if (r?.absorbed) return;
     flash(`Sent ${cmd}`, true);
-    setTimeout(loadConvo, 500);
+    setTimeout(loadConvo, 400);
   } catch (e) { onSendError(e, cmd); }
 }
 
@@ -249,8 +409,8 @@ function composerKeydown(e) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); choose(pal.kind === '/'); return; }
     if (e.key === 'Escape') { e.preventDefault(); closePalette(); return; }
   }
-  if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); key('BTab'); return; }            // cycle permission mode
-  if (e.altKey && (e.code === 'KeyP')) { e.preventDefault(); sendCommand('/model'); return; } // opt+p: switch model
+  if (e.key === 'Tab' && e.shiftKey) { e.preventDefault(); stepMode(document.querySelector('#statusbar [data-act=mode]')); return; } // step the mode target
+  if (e.altKey && (e.code === 'KeyP')) { e.preventDefault(); const b = document.querySelector('#statusbar [data-act=model]'); if (b) openModelMenu(b); return; } // opt+p: model
   if (e.altKey && (e.code === 'KeyO')) { e.preventDefault(); sendCommand('/fast'); return; }  // opt+o: fast mode
   const touch = matchMedia('(pointer: coarse)').matches;
   if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && !touch) { e.preventDefault(); submit(); return; }
@@ -272,7 +432,7 @@ function composerKeydown(e) {
     e.preventDefault();
     const now = Date.now();
     if (now - lastEsc < 700) { key('Escape'); openTerm(true); lastEsc = 0; flash('Esc Esc: rewind menu in the terminal', true); }
-    else { key('Escape'); lastEsc = now; }
+    else { if (convo?.session?.state === 'working') stopAgent($('stop')); else key('Escape'); lastEsc = now; }
   }
 }
 
@@ -349,12 +509,18 @@ function queueKey(k) {
   clearTimeout(keyTimer);
   keyTimer = setTimeout(flushKeys, 25);
 }
+// Keys go out in order, one request at a time; anything typed meanwhile waits for the next batch.
+// Optimistic: the screen catches up on the next poll, and a dot on the header shows keys in transit.
+let keysInFlight = false;
 async function flushKeys() {
-  if (!keyQueue.length || !convo) return;
+  if (keysInFlight || !keyQueue.length || !convo) return;
   const keys = keyQueue; keyQueue = [];
-  try { await api(`api/session/${convo.id}/keys`, { keys }); setTimeout(pollTerm, 120); }
+  keysInFlight = true; termTransit(true);
+  try { await api(`api/session/${convo.id}/keys`, { keys }); setTimeout(pollTerm, 90); }
   catch (e) { flash(`Keys didn't reach the session: ${e.message}`); }
+  finally { keysInFlight = false; if (keyQueue.length) flushKeys(); else termTransit(false); }
 }
+function termTransit(on) { document.querySelector('.term-head')?.classList.toggle('transit', on); }
 
 // ── Wiring, called from app.js when a conversation opens ──────────────────────
 function composerHTML(s) {
@@ -388,7 +554,7 @@ function bindComposer() {
   ta.addEventListener('blur', () => setTimeout(closePalette, 150));
   ta.addEventListener('click', () => { if (pal.open) updatePalette(); });
   $('composer').onsubmit = (e) => { e.preventDefault(); submit(); };
-  $('stop').onclick = () => key('Escape');
+  $('stop').onclick = () => stopAgent($('stop'));
   $('hint').textContent = matchMedia('(pointer: coarse)').matches ? '' : '/ commands · @ files · ! shell · ⇧Tab mode · ↑ history · Esc stops · Esc Esc rewind · ⌥P model';
   renderStatus();
 }

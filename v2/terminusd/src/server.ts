@@ -38,7 +38,7 @@ function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidat
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, sendRaw, promptLines, listAgents, launch } from './actions.ts';
+import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -103,7 +103,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -173,7 +173,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     });
   }
 
-  const sub = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(screen|commands|files)$/);
+  const sub = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(screen|commands|files|models)$/);
   if (sub) {
     const s = sessions.find((x) => x.id === sub[1]);
     if (!s) return json(res, { error: 'no such session' }, 404);
@@ -186,6 +186,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, { ...scr, pane: s.paneId, tmux: s.tmuxSession });
     }
     if (sub[2] === 'commands') return json(res, { commands: commandsFor(cwd, repoChoice(s).dir) });
+    if (sub[2] === 'models') return json(res, { models: knownModels(), efforts: EFFORTS, current: readStatus(s.id) });
     filesFor(url.searchParams.get('q') ?? '', cwd, repoChoice(s).dir).then((files) => json(res, { files })).catch(() => json(res, { files: [] }));
     return;
   }
@@ -249,19 +250,40 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
       if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question or prompt open. Answer it first (the buttons above the box), then send.` }, 409);
+      const pane = s.paneId;
+      // Everything below types into the pane, so it runs one at a time per pane (actions.ts withPane).
+      const t0 = Date.now();
+      const out: any = await withPane(pane, async () => {
+      if (m[2] === 'mode') {
+        const r = await setMode(pane, String(body.mode ?? ''));
+        log(`mode ${body.mode} -> ${s.agent} (${s.tmuxSession}): ${r.mode} after ${r.presses}`);
+        return r;
+      }
+      if (m[2] === 'model') {
+        if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Switch the model when it's idle (or Stop it first).`), { code: 'busy' });
+        const r = await setModel(pane, String(body.model ?? ''));
+        log(`model ${r.model} (this session) -> ${s.agent} (${s.tmuxSession})`);
+        return r;
+      }
+      if (m[2] === 'effort') {
+        if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Change effort when it's idle.`), { code: 'busy' });
+        const r = await setEffort(pane, String(body.effort ?? ''), readStatus(s.id)?.effort);
+        log(`effort ${body.effort} (this session) -> ${s.agent} (${s.tmuxSession})`);
+        return r;
+      }
       if (m[2] === 'send') {
         const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
-        if (!text.trim()) return json(res, { error: 'empty message' }, 400);
+        if (!text.trim()) return { error: 'empty message', status: 400 };
         // Look at Claude Code's input box before typing into it.
         const ch = chrome(s.paneId);
-        if (ch?.picker) return json(res, { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then send.`, code: 'picker' }, 409);
-        if (ch?.input.text && !body.clear) return json(res, { error: 'The terminal\'s input box already has text in it.', code: 'box-has-text', boxText: redact(ch.input.text) }, 409);
+        if (ch?.picker) return { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then send.`, code: 'picker' };
+        if (ch?.input.text && !body.clear) return { error: 'The terminal\'s input box already has text in it.', code: 'box-has-text', boxText: redact(ch.input.text) };
         await sendText(s.paneId, text, {
           clearLines: ch?.input.text && body.clear ? ch.input.text.split('\n').length : 0,
           leaveShell: !!ch?.input.shell && !text.startsWith('!'),
@@ -274,8 +296,12 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         sendKey(s.paneId, String(body.key ?? ''));
         log(`key ${String(body.key)} -> ${s.agent} (${s.tmuxSession} ${s.paneId})`);
       }
-      setTimeout(scan, 400);
-      return json(res, { ok: true });
+      return { ok: true };
+      });
+      if (out && out.error) return json(res, out, out.status ?? 409);
+      setTimeout(scan, 300);
+      let after = null; try { after = chrome(pane); if (after) after.input.text = redact(after.input.text); } catch { /* gone */ }
+      return json(res, { ok: true, ...out, chrome: after, ms: Date.now() - t0 });
     }
     const pin = path.match(/^\/api\/session\/([0-9a-f-]{36})\/repo$/);
     if (pin) {
@@ -297,7 +323,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     return json(res, { error: 'not found' }, 404);
   } catch (e: any) {
     log(`failed ${path}: ${e.message}`);
-    return json(res, { error: e.message }, 400);
+    return json(res, { error: e.message, code: e.code }, e.code ? 409 : 400);
   }
 }
 

@@ -98,6 +98,7 @@ let providers = {};
 let mapView = localStorage.getItem('terminus.mapView') || 'table';
 let mapSort = localStorage.getItem('terminus.mapSort') || 'recent';
 const rowDrafts = {};
+const rowAnswer = {};          // session -> key being answered from the table
 const history = JSON.parse(localStorage.getItem('terminus.history') || '[]');
 const drafts = {};             // unsent text per session
 
@@ -124,21 +125,36 @@ function route() {
   if (current) loadConvo();
 }
 window.addEventListener('hashchange', route);
+Act.listeners.add(() => { if (convo) { renderStatus(); renderPrompt(); renderPending(); } if (view === 'map' && host) renderHome(); });
 $('go-home').onclick = () => { location.hash = ''; };
 $('go-projects').onclick = () => { location.hash = 'projects'; };
 $('new-session').onclick = () => openLauncher();
 
+// ?lag=800 adds that much made-up delay to every request: for testing how the app feels on a bad link.
+const LAG = Number(new URLSearchParams(location.search).get('lag')) || 0;
 async function api(path, body) {
   const opt = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: JSON.stringify(body) };
-  const r = await fetch(BASE + path, opt);
+  const t0 = performance.now();
+  let r;
+  if (LAG) await new Promise((res) => setTimeout(res, LAG / 2 + Math.random() * LAG / 2));
+  try { r = await fetch(BASE + path, opt); } catch (e) { noteFail(); throw e; }
+  if (LAG) await new Promise((res) => setTimeout(res, LAG / 2));
+  if (body === undefined) noteRtt(performance.now() - t0); // polls measure the link; actions include work on the host
+  else Act.lastWrite = performance.now();                  // reads that started before this are stale (see loadConvo)
   const d = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(d.error || `${r.status}`), { status: r.status, code: d.code, boxText: d.boxText });
   return d;
 }
 
+let hostBusy = false;
 async function loadHost() {
+  if (hostBusy) return; // a slow link mustn't stack polls
+  hostBusy = true;
   try {
-    host = await api('api/host');
+    const t0 = performance.now();
+    const h = await api('api/host');
+    if (t0 < (Act.lastWrite || 0) && host) { hostBusy = false; lastHostPoll = 0; return; } // stale picture; ask again
+    host = h;
     setOnline(true);
     if (!loadHost.swept) { loadHost.swept = true; Drafts.sweep(new Set(host.sessions.map((s) => s.id))); }
     providers = host.providers || providers;
@@ -146,6 +162,7 @@ async function loadHost() {
     renderNav();
     if (view === 'map') { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
   } catch (e) { $('host').textContent = 'host unreachable'; if (!e.status) setOnline(false); }
+  finally { hostBusy = false; }
 }
 
 let convoBusy = false;
@@ -154,10 +171,16 @@ async function loadConvo() {
   const c = convo;
   convoBusy = true;
   try {
+    const t0 = performance.now();
     const d = await api(`api/session/${c.id}?since=${c.seq}`);
     if (convo !== c) return;
-    c.session = d.session; c.meta = d.meta; c.prompt = d.prompt || null; c.repo = d.repo || null; providers = d.providers || providers;
-    c.status = d.status || null; c.chrome = d.chrome || null; setOnline(true);
+    // A read that left before an action landed shows the world before it: keep its new messages, but
+    // not its picture of the mode, prompt or state, or controls would flick back to the old value.
+    const stale = t0 < (Act.lastWrite || 0);
+    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; }
+    c.meta = d.meta; c.repo = d.repo || null; providers = d.providers || providers;
+    if (d.status) c.status = d.status;
+    setOnline(true);
     const fresh = d.events.filter((e) => e.n > c.seq);
     if (!c.loaded) { c.oldest = fresh.length ? fresh[0].n : d.seq + 1; c.first = d.first; }
     appendEvents(fresh, !c.loaded);
@@ -245,7 +268,8 @@ function tableHTML() {
     if (s.state === 'waiting' && s.prompt) {
       const p = parsePrompt(s.prompt);
       latest = `<div class="q">❓ ${esc(p.question)}</div>`;
-      actions = `<div class="row-opts">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}">${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost" data-key="Escape" data-sid="${s.id}">Esc</button></div>`;
+      const lk = Act.busy(s.id + ':answer'), ph = Act.phase(s.id + ':answer'), who = rowAnswer[s.id];
+      actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button></div>`;
     } else if (s.state === 'working') latest = `<div class="now">⟳ ${esc(s.nowDoing || 'Working…')}</div>`;
     else latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
     return `<tr class="${s.state}">
@@ -255,8 +279,8 @@ function tableHTML() {
       <td class="c-latest">${latest}${actions}</td>
       <td class="c-when">${esc(ago(s.lastAt))}</td>
       <td class="c-act">
-        <form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm" type="submit">Send</button></form>
-        <div class="row-btns">${s.state === 'working' ? `<button class="btn sm ghost" data-key="Escape" data-sid="${s.id}">Stop</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
+        <form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm${Act.cls(s.id + ':send')}" type="submit" ${Act.busy(s.id + ':send') ? 'disabled' : ''}>${Act.busy(s.id + ':send') ? 'Sending…' : 'Send'}</button></form>
+        <div class="row-btns">${s.state === 'working' || Act.busy(s.id + ':stop') ? `<button class="btn sm ghost${Act.cls(s.id + ':stop')}" data-key="Escape" data-sid="${s.id}" ${Act.busy(s.id + ':stop') ? 'disabled' : ''}>${Act.busy(s.id + ':stop') ? 'Stopping…' : 'Stop'}</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
       </td></tr>`;
   }).join('');
   return `<div class="table-bar"><label class="muted">Sort <select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === mapSort ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
@@ -268,22 +292,37 @@ function bindMap(focusId, caret) {
   if (sel) sel.onchange = () => { mapSort = sel.value; localStorage.setItem('terminus.mapSort', mapSort); renderHome(); };
   for (const i of document.querySelectorAll('input[data-reply]')) {
     i.value = rowDrafts[i.dataset.reply] || '';
-    i.oninput = () => { rowDrafts[i.dataset.reply] = i.value; };
+    if (!i.value) i.value = Drafts.get('row.' + i.dataset.reply);
+    i.oninput = () => { rowDrafts[i.dataset.reply] = i.value; Drafts.set('row.' + i.dataset.reply, i.value); };
     if (i.dataset.reply === focusId) { i.focus(); try { i.setSelectionRange(caret, caret); } catch {} }
   }
   for (const f of document.querySelectorAll('form.row-reply')) f.onsubmit = async (e) => {
     e.preventDefault();
     const sid = f.dataset.sid, inp = f.querySelector('input'), text = inp.value;
     if (!text.trim()) return;
-    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = '…';
-    try { await api(`api/session/${sid}/send`, { text }); rowDrafts[sid] = ''; inp.value = ''; btn.textContent = 'Sent ✓'; }
-    catch (err) { btn.textContent = 'Failed'; alert('Not sent: ' + err.message); }
-    setTimeout(() => { btn.disabled = false; btn.textContent = 'Send'; }, 1500);
+    try {
+      const r = await act(`${sid}:send`, () => api(`api/session/${sid}/send`, { text }), { label: 'Sending', el: f.querySelector('button') });
+      if (r?.absorbed) return;
+      rowDrafts[sid] = ''; Drafts.set('row.' + sid, '');
+      const i = document.querySelector(`input[data-reply="${sid}"]`); if (i) i.value = '';
+      loadHost();
+    } catch (err) { alert('Not sent: ' + err.message); }
   };
   for (const b of document.querySelectorAll('button[data-key][data-sid]')) b.onclick = async () => {
-    b.disabled = true;
-    try { await api(`api/session/${b.dataset.sid}/key`, { key: b.dataset.key }); b.textContent = '✓'; setTimeout(loadHost, 600); }
-    catch (err) { alert("Didn't reach the session: " + err.message); b.disabled = false; }
+    const sid = b.dataset.sid, k = b.dataset.key;
+    const s0 = host?.sessions.find((x) => x.id === sid);
+    const stopping = k === 'Escape' && s0?.state === 'working';
+    const lock = stopping ? `${sid}:stop` : `${sid}:answer`;
+    const before = JSON.stringify(s0?.prompt || null);
+    rowAnswer[sid] = k;
+    try {
+      await act(lock, () => api(`api/session/${sid}/key`, { key: k }), {
+        label: stopping ? 'Stopping' : `Answering ${k}`, el: b,
+        settle: () => { const s = host?.sessions.find((x) => x.id === sid); return !s || (stopping ? s.state !== 'working' : s.state !== 'waiting' || JSON.stringify(s.prompt || null) !== before); },
+        settleMs: 6000,
+      });
+    } catch (err) { alert("Didn't reach the session: " + err.message); }
+    finally { delete rowAnswer[sid]; renderHome(); }
   };
 }
 
@@ -323,24 +362,46 @@ async function submit(clear) {
   if (!text.trim() || !convo) return;
   const c = convo;
   saveDraftNow(); closePalette();
-  $('send').disabled = true;
+  // The "sent" note goes up before the request: on a slow link the message can show up in the
+  // conversation before the request returns, and the note has to be there to match it.
+  const pend = /^\s*[\/!]/.test(text) || Act.busy(`${c.id}:send`) ? null : { text, at: Date.now(), queued: c.session?.state === 'working' };
+  if (pend) { c.pending.push(pend); renderPending(); }
   try {
-    await api(`api/session/${c.id}/send`, clear ? { text, clear: true } : { text });
+    // Locked per session: Enter held down or a double click sends once. The text stays in the box
+    // (and in storage) until the host says it was typed.
+    const r = await act(`${c.id}:send`, () => api(`api/session/${c.id}/send`, clear ? { text, clear: true } : { text }), { label: 'Sending', el: $('send') });
+    if (r?.absorbed) { if (pend) c.pending = c.pending.filter((p) => p !== pend); return; }
+    if (r?.chrome) c.chrome = r.chrome;
     if (ta.value === text) ta.value = '';
     drafts[c.id] = ''; Drafts.set(c.id, ta.value); autosize();
     ta.closest('.composer')?.classList.remove('shell');
     if (history[history.length - 1] !== text) { history.push(text); while (history.length > 50) history.shift(); localStorage.setItem('terminus.history', JSON.stringify(history)); }
-    if (!/^\s*[\/!]/.test(text)) c.pending.push({ text, at: Date.now(), queued: c.session?.state === 'working' }); // commands and shell lines don't come back as messages
+    pend && (pend.at = Date.now()); // the "hasn't shown up yet" clock starts once it's typed
     renderPending(); toBottom(true);
-    setTimeout(loadConvo, 600);
-  } catch (e) { onSendError(e, text, (cl) => submit(cl)); }
-  finally { $('send') && ($('send').disabled = false); ta.focus(); }
+    setTimeout(loadConvo, 400);
+  } catch (e) { if (pend) { c.pending = c.pending.filter((p) => p !== pend); renderPending(); } onSendError(e, text, (cl) => submit(cl)); }
+  finally { renderSendState(); ta.focus(); }
 }
 
-async function key(k) {
+/** Answer a prompt (1–9, Esc) or press a key. Answers lock the whole card until the prompt changes. */
+async function key(k, el) {
   if (!convo) return;
-  try { await api(`api/session/${convo.id}/key`, { key: k }); flash(k === 'Escape' ? 'Sent Esc' : `Chose ${k}`, true); setTimeout(loadConvo, 500); }
-  catch (e) { flash(`Didn't reach the session: ${e.message}`); }
+  const c = convo;
+  const answering = c.session?.state === 'waiting' && /^(\d|Escape|Enter)$/.test(k);
+  const before = JSON.stringify(c.prompt || null);
+  if (answering) { c.answering = k; renderPrompt(); }
+  try {
+    const r = await act(answering ? `${c.id}:answer` : `${c.id}:key:${k}`, () => api(`api/session/${c.id}/key`, { key: k }), {
+      label: answering ? `Answering ${k === 'Escape' ? 'Esc' : k}` : `Key ${k}`, el,
+      settle: answering ? () => convo !== c || c.session?.state !== 'waiting' || JSON.stringify(c.prompt || null) !== before : null,
+      settleMs: 6000,
+      onTimeout: () => flash("Sent, but the question hasn't changed yet. Open the Terminal to check.", false),
+    });
+    if (r?.absorbed) return;
+    if (r?.chrome) c.chrome = r.chrome;
+    if (!answering) setTimeout(loadConvo, 300);
+  } catch (e) { flash(`Didn't reach the session: ${e.message}`); }
+  finally { if (answering) { c.answering = null; renderPrompt(); } }
 }
 
 function flash(msg, ok) {
@@ -368,6 +429,7 @@ function renderPending() {
   const p = convo.pending[convo.pending.length - 1];
   const late = now - p.at > 20000;
   el.hidden = false;
+  if (Act.busy(convo.id + ':send')) { el.innerHTML = '<span class="spinner"></span> Typing it into the session…'; return; }
   el.innerHTML = `<span class="spinner"></span> ${late ? 'Sent, but it hasn\'t shown up in the conversation yet. Check the terminal (it may be waiting on something).' : p.queued || convo.session?.state === 'working' ? 'Sent. It will be read when the agent finishes its current step.' : 'Sent…'}`;
 }
 
@@ -383,14 +445,16 @@ function parsePrompt(lines) {
 function renderPrompt() {
   const el = $('prompt'); if (!el || !convo) return;
   const lines = convo.prompt;
-  if (!lines || convo.session?.state !== 'waiting') { el.innerHTML = ''; return; }
+  if (!lines || convo.session?.state !== 'waiting') { setHTML(el, ''); return; }
   const opts = [];
   for (const l of lines) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
   const body = lines.filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
     .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
-  el.innerHTML = `<div class="prompt-card"><div class="prompt-head">${esc(convo.session.agent)} is asking</div><pre>${esc(body)}</pre>
-    <div class="prompt-opts">${opts.map((o) => `<button class="btn ${o.n === '1' ? '' : 'ghost'}" data-k="${o.n}">${esc(o.n)}. ${esc(o.label)}</button>`).join('')}<button class="btn ghost" data-k="Escape">Esc</button><button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
-  for (const b of el.querySelectorAll('button[data-k]')) b.onclick = () => (b.dataset.k === 'term' ? openTerm(false) : key(b.dataset.k));
+  const ans = convo.answering, phase = Act.phase(convo.id + ':answer');
+  const b = (k, label, primary) => `<button class="btn ${primary ? '' : 'ghost'}${ans === k ? ' is-' + (phase || 'traversing') : ''}" data-k="${k}" ${ans ? 'disabled' : ''}>${label}</button>`;
+  const html = `<div class="prompt-card${ans ? ' answering' : ''}"><div class="prompt-head">${esc(convo.session.agent)} is asking${ans ? `<span class="prompt-state">${phase === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div><pre>${esc(body)}</pre>
+    <div class="prompt-opts">${opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('')}${b('Escape', 'Esc')}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
+  if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
 
 function eventNode(e) {
@@ -496,7 +560,7 @@ function renderTop() {
     if (matchMedia('(max-width: 1180px)').matches) $('shell').classList.toggle('show-inspector');
     else { showInspector = !showInspector; $('shell').classList.toggle('no-inspector', !showInspector); }
   };
-  const stop = $('stop'); if (stop) stop.hidden = s.state !== 'working';
+  renderSendState();
   const ta = $('msg'); if (ta) ta.placeholder = `Message ${s.agent}…`;
 }
 
@@ -731,6 +795,15 @@ window.openLauncher = openLauncher;
 
 route();
 loadHost();
-setInterval(loadHost, 2000);
-setInterval(() => { if (current && !document.hidden) loadConvo(); }, 1000);
+let lastHostPoll = 0;
+setInterval(() => {
+  const every = Act.settling() && view === 'map' ? 400 : 2000;
+  if (Date.now() - lastHostPoll >= every) { lastHostPoll = Date.now(); loadHost(); }
+}, 200);
+// Once a second normally; four times a second while an action waits to see its result.
+let lastConvoPoll = 0;
+setInterval(() => {
+  if (!current || document.hidden) return;
+  if (Act.settling() || Date.now() - lastConvoPoll >= 1000) { lastConvoPoll = Date.now(); loadConvo(); }
+}, 250);
 setInterval(renderPending, 3000);

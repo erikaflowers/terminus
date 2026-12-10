@@ -7,6 +7,7 @@ import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { TMUX } from './scan.ts';
+import { chrome, capture, type Chrome } from './screen.ts';
 
 const CREW_DIR = process.env.TERMINUS_CREW_DIR ?? join(homedir(), 'claude projects', 'Matilda');
 // What `launch` runs in the new pane (dotfiles zsh/common.zsh). `clauded` is an alias in her interactive zsh.
@@ -127,4 +128,119 @@ export function launch(agent: string, project?: string): string {
 
 export function tmuxVersion() {
   try { return execFileSync(TMUX, ['-V'], { encoding: 'utf8' }).trim(); } catch { return ''; }
+}
+
+// ── One action at a time per pane ─────────────────────────────────────────────────
+// Two requests typing into the same pane at once would interleave their keys. Every action that
+// types goes through this queue, so a double click or two devices acting at once run in order.
+const chains = new Map<string, Promise<unknown>>();
+export function withPane<T>(pane: string, fn: () => Promise<T> | T): Promise<T> {
+  const prev = chains.get(pane) ?? Promise.resolve();
+  const next = prev.catch(() => {}).then(fn);
+  chains.set(pane, next.catch(() => {}));
+  return next;
+}
+
+/** Poll the pane's chrome until pred() holds (or time runs out). Returns the last reading. */
+async function waitChrome(pane: string, pred: (c: Chrome) => boolean, ms = 1800): Promise<Chrome | null> {
+  const end = Date.now() + ms;
+  let c: Chrome | null = null;
+  while (Date.now() < end) {
+    c = chrome(pane);
+    if (c && pred(c)) return c;
+    await sleep(70);
+  }
+  return c;
+}
+
+/**
+ * Set the permission mode by pressing Shift+Tab and reading the result after each press, until the
+ * mode is the one asked for. Idempotent: asking for the current mode presses nothing. Stops after
+ * a full cycle if that mode isn't offered (e.g. bypass in a session not started with it).
+ */
+export async function setMode(pane: string, target: string): Promise<{ ok: boolean; mode?: string; seen: string[]; presses: number }> {
+  paneOk(pane);
+  let c = chrome(pane);
+  if (!c?.input.present) throw Object.assign(new Error('a menu is open in the terminal'), { code: 'picker' });
+  const start = c.mode?.id;
+  const seen = start ? [start] : [];
+  let presses = 0;
+  while (c?.mode?.id !== target && presses < 7) {
+    const before = c?.mode?.id;
+    tmux(['send-keys', '-t', pane, 'BTab']); presses++;
+    c = await waitChrome(pane, (x) => x.mode?.id !== before);
+    const now = c?.mode?.id;
+    if (!now || now === before) break;           // nothing changed: don't keep pressing blind
+    if (!seen.includes(now)) seen.push(now);
+    if (now === start) break;                     // came all the way round: not offered here
+  }
+  return { ok: c?.mode?.id === target, mode: c?.mode?.id, seen, presses };
+}
+
+// Model and effort go through Claude Code's own pickers with arrows + "s" (this session only).
+// Never Enter, a digit or "/model <name>": those save the default for every new session.
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+let lastModels: { name: string; desc: string }[] = [
+  { name: 'Default (recommended)', desc: '' }, { name: 'Opus 5.5', desc: '' }, { name: 'Fable 5.2', desc: '' },
+  { name: 'Sonnet 5.5', desc: '' }, { name: 'Haiku 5.5', desc: '' },
+];
+export const knownModels = () => lastModels;
+
+async function openPicker(pane: string, cmd: string, ready: RegExp): Promise<string[]> {
+  const c = chrome(pane);
+  if (!c?.input.present) throw Object.assign(new Error('a menu is open in the terminal'), { code: 'picker' });
+  if (c.input.text) throw Object.assign(new Error("the terminal's input box has text"), { code: 'box-has-text' });
+  tmux(['send-keys', '-t', pane, '-l', cmd]);
+  await sleep(150);
+  tmux(['send-keys', '-t', pane, 'Enter']);
+  const end = Date.now() + 3000;
+  while (Date.now() < end) {
+    const lines = capture(pane) ?? [];
+    if (lines.some((l) => ready.test(l)) && lines.some((l) => /s to use this session only/.test(l))) return lines;
+    await sleep(80);
+  }
+  tmux(['send-keys', '-t', pane, 'Escape']);
+  throw new Error(`${cmd} didn't open its menu`);
+}
+
+export async function setModel(pane: string, name: string): Promise<{ ok: boolean; model?: string; needsConfirm?: boolean }> {
+  paneOk(pane);
+  const lines = await openPicker(pane, '/model', /Select model/);
+  const items: { n: number; name: string; cursor: boolean; current: boolean; desc: string }[] = [];
+  for (const l of lines) {
+    const m = l.match(/^\s*(❯)?\s*(\d)\.\s+(.+?)(\s+✔)?\s{2,}(.*)$/);
+    if (m) items.push({ n: Number(m[2]), cursor: !!m[1], name: m[3].replace(/\s*✔$/, '').trim(), current: !!m[4] || /✔/.test(m[3]), desc: m[5].trim() });
+  }
+  if (items.length) lastModels = items.map((i) => ({ name: i.name, desc: i.desc }));
+  const at = items.findIndex((i) => i.cursor);
+  const to = items.findIndex((i) => i.name.toLowerCase() === name.toLowerCase());
+  if (at < 0 || to < 0) { tmux(['send-keys', '-t', pane, 'Escape']); throw new Error(`no model called "${name}" in the menu`); }
+  const key = to > at ? 'Down' : 'Up';
+  for (let i = 0; i < Math.abs(to - at); i++) { tmux(['send-keys', '-t', pane, key]); await sleep(60); }
+  await sleep(120);
+  tmux(['send-keys', '-t', pane, '-l', 's']);   // this session only
+  // Mid-conversation, Claude Code may ask to confirm (the new model re-reads the whole history).
+  // That question is Allison's to answer; it shows as a prompt card like any other.
+  let confirm = false;
+  const c = await waitChrome(pane, (x) => {
+    if (x.input.present) return true;
+    if ((capture(pane) ?? []).some((l) => /Switch model\?/.test(l))) { confirm = true; return true; }
+    return false;
+  }, 2500);
+  return { ok: !!c?.input.present || confirm, needsConfirm: confirm, model: items[to].name };
+}
+
+export async function setEffort(pane: string, target: string, current?: string): Promise<{ ok: boolean }> {
+  paneOk(pane);
+  const ti = EFFORTS.indexOf(target);
+  if (ti < 0) throw new Error('unknown effort level');
+  await openPicker(pane, '/effort', /Faster.*Smarter|Effort/);
+  // The menu opens at the current level; the status line says which that is.
+  const ci = Math.max(0, EFFORTS.indexOf(String(current ?? 'medium')));
+  const key = ti > ci ? 'Right' : 'Left';
+  for (let i = 0; i < Math.abs(ti - ci); i++) { tmux(['send-keys', '-t', pane, key]); await sleep(60); }
+  await sleep(120);
+  tmux(['send-keys', '-t', pane, '-l', 's']);
+  const c = await waitChrome(pane, (x) => x.input.present, 2500);
+  return { ok: !!c?.input.present };
 }
