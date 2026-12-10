@@ -106,27 +106,29 @@ function newConvo(id) {
   return { id, seq: 0, first: 0, oldest: 0, results: new Map(), pending: [], lastDay: '', toolsEl: null, session: null, meta: null, prompt: null, loaded: false };
 }
 
-let view = 'map';            // map | projects | project | convo
+let view = 'factory';        // factory | map | projects | project | convo
 let projRoute = null;        // { name, path }
 function route() {
   const m = location.hash.match(/^#s=([0-9a-f-]{36})/);
   const next = m ? m[1] : null;
   const pm = location.hash.match(/^#p=([^&]+)(?:&path=(.*))?$/);
-  view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : 'map';
+  view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : location.hash === '#map' ? 'map' : 'factory';
   projRoute = pm ? { name: decodeURIComponent(pm[1]), path: decodeURIComponent(pm[2] || '') } : null;
   if (current && convo && $('msg')) { drafts[current] = $('msg').value; saveDraftNow(); }
   current = next;
   $('shell').classList.toggle('at-home', !current);
+  $('shell').classList.toggle('fx-wide', view === 'factory');
   $('shell').classList.remove('show-inspector');
   convo = current ? newConvo(current) : null;
-  if (current) buildConvoShell(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else renderHome();
+  if (current) buildConvoShell(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else if (view === 'factory') { renderFactory(); fxLastPoll = Date.now(); loadFactory(); } else renderHome();
   renderNav();
   renderInspector();
   if (current) loadConvo();
 }
 window.addEventListener('hashchange', route);
-Act.listeners.add(() => { if (convo) { renderStatus(); renderPrompt(); renderPending(); } if (view === 'map' && host) renderHome(); });
-$('go-home').onclick = () => { location.hash = ''; };
+Act.listeners.add(() => { if (convo) { renderStatus(); renderPrompt(); renderPending(); } if (view === 'map' && host) renderHome(); if (view === 'factory' && fx) { renderQueue(); renderDials(); } });
+$('go-factory').onclick = () => { location.hash = ''; };
+$('go-home').onclick = () => { location.hash = 'map'; };
 $('go-projects').onclick = () => { location.hash = 'projects'; };
 $('new-session').onclick = () => openLauncher();
 
@@ -215,6 +217,9 @@ function groups() {
 
 function renderNav() {
   $('go-home').classList.toggle('active', view === 'map');
+  $('go-factory').classList.toggle('active', view === 'factory');
+  const nq = typeof queue === 'function' && fx ? queue().items.length : 0;
+  $('go-factory').querySelector('.nav-n').textContent = nq ? String(nq) : '';
   $('go-projects').classList.toggle('active', view === 'projects' || view === 'project');
   if (!host) return;
   const waiting = host.sessions.filter((s) => s.state === 'waiting');
@@ -436,7 +441,7 @@ function renderPending() {
 function parsePrompt(lines) {
   const opts = [];
   for (const l of lines || []) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
-  const body = (lines || []).filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
+  const body = (lines || []).filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel|to navigate)/i.test(l))
     .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const question = body.split('\n').map((x) => x.replace(/^[⏺●☐\s]+/, '').trim()).filter(Boolean).reverse().find((x) => /\?$/.test(x)) || body.split('\n').filter(Boolean).pop() || '';
   return { opts, body, question };
@@ -567,6 +572,7 @@ function renderTop() {
 function renderInspector() {
   const el = $('inspector');
   if (view === 'projects' || view === 'project') return; // those views draw their own
+  if (view === 'factory') return;                        // the Factory uses the full width
   if (!current) {
     const n = host?.sessions.length ?? 0;
     const working = host?.sessions.filter((s) => s.state === 'working').length ?? 0;

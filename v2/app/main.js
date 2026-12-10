@@ -153,7 +153,8 @@ function buildMenu() {
     { role: 'appMenu' },
     { role: 'editMenu' },
     { label: 'View', submenu: [
-      { label: 'Host Map', accelerator: 'CmdOrCtrl+0', click: nav('') },
+      { label: 'Factory', accelerator: 'CmdOrCtrl+0', click: nav('') },
+      { label: 'Host Map', accelerator: 'CmdOrCtrl+1', click: nav('map') },
       { label: 'New Session…', accelerator: 'CmdOrCtrl+N', click: () => { show(); win?.webContents.executeJavaScript('window.openLauncher && openLauncher()').catch(() => {}); } },
       { type: 'separator' },
       { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => (online ? win?.webContents.reloadIgnoringCache() : loadHost()) },

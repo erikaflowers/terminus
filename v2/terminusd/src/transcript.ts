@@ -26,6 +26,9 @@ export interface Meta {
   nowDoing?: string;
   model?: string;
   lastText?: string;        // the agent's latest words, for the table view
+  lastTail?: string;        // the end of the agent's latest message (where questions and Go/No-go live)
+  lastUser?: string;        // what Allison last said to it
+  lastUserAt?: string;
   touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
@@ -61,6 +64,12 @@ function toolTitle(name: string, input: any): { title: string; detail?: string; 
       return { title: `Search: ${i.query ?? ''}` };
     case 'AskUserQuestion':
       return { title: `Asked: ${i.questions?.[0]?.question ?? ''}`, detail: (i.questions ?? []).map((q: any) => `${q.question}\n${(q.options ?? []).map((o: any, k: number) => `  ${k + 1}. ${o.label}`).join('\n')}`).join('\n\n') };
+    case 'SendUserFile': {
+      const files: string[] = Array.isArray(i.files) ? i.files.map(tidy) : [];
+      return { title: `Sent you ${files.length === 1 ? files[0].split('/').pop() : files.length + ' files'}${i.caption ? ': ' + String(i.caption).slice(0, 140) : ''}`, detail: [i.caption, ...files].filter(Boolean).join('\n') };
+    }
+    case 'PushNotification':
+      return { title: `Pinged you: ${String(i.message ?? i.title ?? i.body ?? '').slice(0, 160)}` };
     case 'TodoWrite':
       return { title: 'Update the to-do list' };
     default: {
@@ -170,6 +179,8 @@ export class Transcript {
         const txt = redact(clip(b.text, MAX_TEXT));
         this.push({ t, kind: 'assistant', text: txt });
         m.lastText = txt.slice(0, 400);
+        if (txt.length <= 900) m.lastTail = txt;
+        else { const cut = txt.slice(-900); const nl = cut.indexOf('\n'); m.lastTail = nl >= 0 && nl < 400 ? cut.slice(nl + 1) : '…' + cut; }
         for (const u of txt.match(URL_RE) ?? []) if (!m.links.includes(u)) m.links.push(u);
         m.lastKind = 'assistant';
       } else if (b?.type === 'tool_use') {
@@ -217,6 +228,8 @@ export class Transcript {
     if (text.startsWith('[Request interrupted')) { this.push({ t, kind: 'command', text: 'interrupted' }); return; }
     this.push({ t, kind: 'user', text: redact(clip(text, MAX_TEXT)) });
     this.meta.lastKind = 'user';
+    this.meta.lastUser = redact(text.slice(0, 240));
+    this.meta.lastUserAt = t;
   }
 
   before(n: number, limit = 400): Ev[] {

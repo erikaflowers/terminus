@@ -42,6 +42,7 @@ import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, 
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
+import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -103,7 +104,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -224,6 +225,44 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, { agents: listAgents().map((a) => ({ key: a.key, name: a.name, running: running.has(a.key) })) });
   }
 
+  if (path === '/api/factory') {
+    if (url.searchParams.has('fresh') && Date.now() - prs.at > 20_000) refreshPRs();
+    const now = Date.now();
+    const QUIET = 48 * 3600_000;
+    const decisions: any[] = [], inflight: any[] = [], quiet: any[] = [];
+    let spend = 0, limits: any = null, limitsAt = 0;
+    const prOwner = new Map<string, any>();
+    for (const s of sessions) {
+      const t = transcripts.get(s.id), m = t?.meta;
+      const st = readStatus(s.id);
+      if (st?.cost) spend += st.cost.usd;
+      if (st?.limits && st.at > limitsAt) { limits = st.limits; limitsAt = st.at; }
+      const base0: any = { ...summary(s), lastTail: m?.lastTail, lastUser: m?.lastUser, lastUserAt: m?.lastUserAt,
+        todos: m?.todos?.length ? { done: m.todos.filter((x) => x.status === 'completed').length, total: m.todos.length, now: m.todos.find((x) => x.status === 'in_progress')?.text } : null };
+      for (const p of m?.prs ?? []) prOwner.set(p.url, { id: s.id, agent: s.agent, agentKey: s.agentKey, state: state(s) });
+      const st0 = state(s);
+      if (st0 === 'waiting') {
+        let prompt: string[] | undefined;
+        if (s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
+        decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt });
+      } else if (st0 === 'working') {
+        inflight.push({ ...base0, since: m?.lastUserAt });
+      } else if (m?.lastKind === 'assistant' || m?.lastKind === 'compact') {
+        const age = now - Date.parse(m.lastAt ?? '0');
+        const item = { ...base0, kind: asksSomething(m.lastTail) ? 'ask' : 'done', since: m.lastAt };
+        (age > QUIET ? quiet : decisions).push(item);
+      } else if (now - Date.parse(m?.lastAt ?? '0') > QUIET) quiet.push({ ...base0, kind: 'idle', since: m?.lastAt });
+    }
+    const pull = prs.list.map((p) => ({ ...p, kind: 'pr', since: p.createdAt, owner: prOwner.get(p.url) ?? null }));
+    const ca = cardAsks();
+    return json(res, {
+      host: HOST, scannedAt, now: new Date(now).toISOString(),
+      decisions, inflight, quiet, prs: pull, prsAt: prs.at ? new Date(prs.at).toISOString() : null, prsError: prs.error,
+      asks: ca.asks, asksError: ca.error, cards: ca.cards,
+      dials: { spend: Math.round(spend * 100) / 100, limits, sessions: sessions.length },
+    });
+  }
+
   if (path === '/api/health') return json(res, { ok: true, scannedAt, sessions: sessions.length });
   send(res, 404, '{"error":"not found"}');
 }
@@ -331,4 +370,6 @@ scan();
 setInterval(scan, 2000);
 refreshProviderStatus();
 setInterval(refreshProviderStatus, 5 * 60_000);
+refreshPRs();
+setInterval(refreshPRs, 3 * 60_000);
 createServer(handle).listen(PORT, BIND, () => console.log(`terminusd on http://${BIND}:${PORT} (${sessions.length} Claude sessions on ${HOST})`));
