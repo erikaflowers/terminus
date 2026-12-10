@@ -38,7 +38,7 @@ function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidat
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText } from './actions.ts';
+import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -46,6 +46,7 @@ import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
 import { ingest, eventsOf, facts, forget, subscribe, broadcast, feedStats } from './events.ts';
 import { subagentsOf, subagentEvents } from './subagents.ts';
 import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
+import { pastConversations } from './history.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -206,6 +207,11 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, { events: ev });
   }
   if (path === '/api/events') return subscribe(req, res);
+  if (path === '/api/history') {
+    const cwd = url.searchParams.get('cwd') ?? '';
+    const live = new Set(sessions.map((s) => s.id));
+    return json(res, { conversations: pastConversations(cwd ? cwd.replace(/^~/, homedir()) : undefined, live, cwd ? 40 : 60).map((p) => ({ ...p, cwd: p.cwd?.replace(homedir(), '~') })) });
+  }
   if (path === '/api/sent') {
     // A file an agent sent her with SendUserFile. Only paths that session's transcript names.
     const s = sessions.find((x) => x.id === url.searchParams.get('sid'));
@@ -358,7 +364,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer|rewind)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
@@ -383,6 +389,15 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Change effort when it's idle.`), { code: 'busy' });
         const r = await setEffort(pane, String(body.effort ?? ''), readStatus(s.id)?.effort);
         log(`effort ${body.effort} (this session) -> ${s.agent} (${s.tmuxSession})`);
+        return r;
+      }
+      if (m[2] === 'rewind') {
+        if (body.cancel) return rewindCancel(pane);
+        if (body.choose) { const r = await rewindChoose(pane, Number(body.choose)); log(`rewind option ${body.choose} -> ${s.agent} (${s.tmuxSession})`); return r; }
+        // Esc while it works would interrupt it, so rewinding waits for idle.
+        if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Stop it first, or rewind when it's idle.`), { code: 'busy' });
+        const r = await rewindOpen(pane, String(body.text ?? ''));
+        if (!r.ok) throw Object.assign(new Error(r.error), { code: 'rewind' });
         return r;
       }
       if (m[2] === 'answer') {
@@ -439,6 +454,16 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const r = saveUpload(String(body.name ?? 'file'), String(body.data ?? ''));
       log(`upload ${r.bytes} bytes -> ${r.path.replace(homedir(), '~')}`);
       return json(res, { ok: true, ...r });
+    }
+    if (path === '/api/resume') {
+      const id = String(body.id ?? '');
+      const p = pastConversations(undefined, new Set(sessions.map((s) => s.id)), 400).find((x) => x.id === id);
+      if (!p?.cwd) return json(res, { error: "Can't find that conversation (or it's already open)." }, 404);
+      const agent = p.cwd.match(/\/agent-([a-z0-9]+)(?:\/|$)/i)?.[1] ?? p.cwd.split('/').pop() ?? 'resume';
+      const sess = resume(id, p.cwd, agent);
+      log(`resume ${id.slice(0, 8)} in ${sess}`);
+      setTimeout(scan, 1500);
+      return json(res, { ok: true, tmux: sess });
     }
     if (path === '/api/launch') {
       const sess = launch(String(body.agent ?? ''), body.project ? String(body.project) : undefined);

@@ -477,6 +477,48 @@ function renderPrompt() {
   if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
 
+/**
+ * Rewind to before one of her messages: terminusd opens Claude Code's rewind menu, finds that
+ * message, and returns what can be restored. She picks here; Cancel backs out. The whole dialog
+ * holds one lock, so nothing else types into the pane meanwhile.
+ */
+async function rewindTo(e, btn) {
+  const c = convo; if (!c) return;
+  if (c.session?.state === 'working') { flash('Stop the agent first, then rewind.'); nudge(btn); return; }
+  const lock = `${c.id}:rewind`;
+  let choose = null;
+  const pick = new Promise((res) => { choose = res; });
+  const pop = openPopover(btn, `<div class="pop-h">Rewind to before this message</div><div class="pop-q">${esc(e.text.replace(/\s+/g, ' ').slice(0, 140))}</div><div class="pop-opts" id="rw-opts"><span class="muted"><span class="spinner"></span> Opening Claude Code's rewind…</span></div>`, null, 'rewind');
+  const done = (v) => { choose(v); };
+  // Closing the popover any way (Esc, click outside) counts as Cancel.
+  const obs = new MutationObserver(() => { if (!document.body.contains(pop)) { obs.disconnect(); done(null); } });
+  obs.observe(document.body, { childList: true });
+  try {
+    await act(lock, async () => {
+      const r = await api(`api/session/${c.id}/rewind`, { text: e.text });
+      const box = document.getElementById('rw-opts');
+      if (box) {
+        box.innerHTML = r.options.map((o) => `<button class="btn sm ${/never mind/i.test(o.label) ? 'ghost' : ''}" data-n="${o.n}">${esc(o.label)}</button>`).join('') + '<button class="btn sm ghost" data-n="0">Cancel</button>';
+        for (const b of box.querySelectorAll('button')) b.onclick = () => done(Number(b.dataset.n) && !/never mind/i.test(b.textContent) ? Number(b.dataset.n) : null);
+      }
+      const n = await pick;
+      obs.disconnect(); closePopover();
+      if (n) {
+        await api(`api/session/${c.id}/rewind`, { choose: n });
+        flash('Rewound. Anything it gave back is in the box above.', true);
+        // The transcript keeps the undone turns; mark the point so the chat doesn't read as if they still count.
+        $('chat')?.insertAdjacentHTML('beforeend', `<div class="divider rewound">↶ Rewound to before “${esc(e.text.replace(/\s+/g, ' ').slice(0, 60))}”. What's above that point was undone for the agent.</div>`);
+      }
+      else await api(`api/session/${c.id}/rewind`, { cancel: true });
+    }, { label: 'Rewinding', el: btn, settle: () => convo !== c || !!c.chrome?.input?.present, settleMs: 6000 });
+  } catch (err) {
+    obs.disconnect(); closePopover();
+    flash(err.message);
+    try { await api(`api/session/${c.id}/rewind`, { cancel: true }); } catch {}
+  }
+  setTimeout(loadConvo, 300);
+}
+
 function sentNode(e) {
   const d = document.createElement('div');
   d.className = 'msg-sent';
@@ -501,6 +543,10 @@ function eventNode(e) {
     const UP = /@(\/[^\s]*\/\.terminus\/uploads\/[^\s]+)/g;
     const files = [...e.text.matchAll(UP)].map((m) => m[1]);
     d.textContent = files.length ? e.text.replace(UP, '').trim() : e.text;
+    const rw = document.createElement('button');
+    rw.className = 'rewind-btn'; rw.title = 'Rewind to before this message'; rw.textContent = '↶';
+    rw.onclick = (ev) => { ev.stopPropagation(); rewindTo(e, rw); };
+    d.appendChild(rw);
     if (files.length) d.insertAdjacentHTML('beforeend', `<div class="msg-files">${files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener"><img src="${BASE}api/upload?path=${encodeURIComponent(f)}" alt="" loading="lazy"></a>`
       : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);
@@ -640,12 +686,39 @@ function renderInspector() {
     <div class="insp-sec"><h3>PRs from this session</h3><div class="list">${prs}</div></div>
     <div class="insp-sec"><h3>Files changed</h3><div class="list">${files}</div></div>
     <div class="insp-sec"><h3>Links</h3><div class="list">${links}</div></div>
+    <div class="insp-sec"><h3>Past conversations here</h3><details class="past"><summary>Show</summary><div class="past-list" data-past="${esc(s.cwd)}"></div></details></div>
     <div class="insp-sec"><h3>Session</h3><dl class="kv">
       <dt>Folder</dt><dd>${esc(s.cwd)}</dd><dt>Branch</dt><dd>${esc(s.branch || '—')}</dd>
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
       <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}</div>`;
-  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el); }
+  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el);
+    const pd = el.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
+}
+
+/** Past conversations (one folder, or all) with Resume buttons. */
+async function pastList(el, cwd, onOpen) {
+  let list = [];
+  try { list = (await api('api/history' + (cwd ? '?cwd=' + encodeURIComponent(cwd) : ''))).conversations; } catch (e) { el.innerHTML = `<span class="muted">Can't list them: ${esc(e.message)}</span>`; return; }
+  if (!list.length) { el.innerHTML = '<span class="muted">None kept here. (Claude Code clears old ones after a while.)</span>'; return; }
+  const who = (p) => { const m = (p.cwd || '').match(/agent-([a-z0-9]+)/i); return m ? m[1][0].toUpperCase() + m[1].slice(1) : (p.cwd || '').split('/').pop(); };
+  el.innerHTML = list.map((p) => `<div class="past-row"><div class="past-t"><b>${esc(p.title)}</b><span class="ts">${cwd ? '' : esc(who(p)) + ' · '}${esc(ago(p.at))}${p.prs.length ? ` · ${p.prs.length} PR${p.prs.length > 1 ? 's' : ''}` : ''}</span>${p.first && p.first !== p.title ? `<span class="sub">${esc(p.first.slice(0, 140))}</span>` : ''}</div><button class="btn sm ghost" data-resume="${esc(p.id)}">Resume</button></div>`).join('');
+  for (const b of el.querySelectorAll('[data-resume]')) b.onclick = async () => {
+    try {
+      const r = await act('resume:' + b.dataset.resume, async () => {
+        const out = await api('api/resume', { id: b.dataset.resume });
+        b.textContent = 'Starting…';
+        for (let i = 0; i < 40; i++) {
+          await new Promise((res) => setTimeout(res, 1000));
+          await loadHost();
+          const s = host?.sessions.find((x) => x.tmux === out.tmux);
+          if (s) return s;
+        }
+        throw new Error(`${out.tmux} started, but Claude Code hasn't reported in yet.`);
+      }, { label: 'Resuming', el: b });
+      if (r?.id) { onOpen?.(); location.hash = 's=' + r.id; }
+    } catch (e) { b.textContent = 'Resume'; flash('Not resumed: ' + e.message); alert('Not resumed: ' + e.message); }
+  };
 }
 
 function missionsHTML(c) {
@@ -796,8 +869,11 @@ async function openLauncher(opts = {}) {
     <label class="field">Project <span class="muted">(optional: starts a second copy, e.g. "newsite" makes lee-newsite)</span><input id="proj" placeholder="leave empty for the agent's main session" autocomplete="off" autocapitalize="none" value="${esc(opts.repoName ? opts.repoName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) : '')}"></label>
     ${opts.repoDir ? `<label class="field" style="margin-top:12px">First message <span class="muted">(sent once Claude Code is up; clear it to send nothing)</span><textarea id="first" rows="3">We're working in ${esc(opts.repoDir.replace(/^\/Users\/[^/]+/, '~'))} today. Read its CLAUDE.md and README if it has them, then give me a short status of where it stands and wait for instructions.</textarea></label>` : ''}
     <div class="modal-foot"><span id="lmsg" class="muted"></span><button class="btn" id="go" disabled>Launch</button></div>
+    ${opts.repoDir ? '' : `<details class="past"><summary>Or pick up a past conversation</summary><div id="past-list" class="past-list"><span class="muted">Loading…</span></div></details>`}
   </div>`;
   document.body.appendChild(dlg);
+  const pl = dlg.querySelector('#past-list');
+  if (pl) dlg.querySelector('details.past').addEventListener('toggle', () => pastList(pl, '', () => dlg.remove()), { once: true });
   let pick = null;
   const close = () => dlg.remove();
   dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) close(); });

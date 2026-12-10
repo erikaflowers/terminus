@@ -230,7 +230,7 @@ function renderStatus() {
   }
   // A menu has the keyboard (and it isn't a question the prompt card already handles): open the terminal.
   // Not while Terminus itself is driving a menu (model/effort): that one closes by itself.
-  const driving = Act.busy(sid + ':model') || Act.busy(sid + ':mode');
+  const driving = Act.busy(sid + ':model') || Act.busy(sid + ':mode') || Act.busy(sid + ':rewind');
   const picker = !!ch?.picker && convo.session?.state !== 'waiting' && !driving;
   if (picker && !convo.pickerSeen) { convo.pickerSeen = true; if (!termOpen) openTerm(true); }
   if (!picker && convo.pickerSeen) { convo.pickerSeen = false; if (termAuto) closeTerm(); }

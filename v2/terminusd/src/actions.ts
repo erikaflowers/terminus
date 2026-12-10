@@ -126,6 +126,18 @@ export function launch(agent: string, project?: string): string {
   return sess;
 }
 
+/** Pick up a past conversation in a new tmux session (claude --resume <id>, as `clauded` runs it). */
+export function resume(id: string, cwd: string, label: string): string {
+  if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('bad conversation id');
+  if (!existsSync(cwd)) throw new Error("that conversation's folder is gone");
+  const base = (label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'resume').slice(0, 20);
+  let sess = `${base}-r${id.slice(0, 4)}`;
+  for (let i = 2; hasSession(sess); i++) sess = `${base}-r${id.slice(0, 4)}${i}`;
+  tmux(['new-session', '-d', '-s', sess, '-c', cwd]);
+  tmux(['send-keys', '-t', `=${sess}:`, `${AGENT_CMD} --resume ${id}`, 'Enter']);
+  return sess;
+}
+
 export function tmuxVersion() {
   try { return execFileSync(TMUX, ['-V'], { encoding: 'utf8' }).trim(); } catch { return ''; }
 }
@@ -324,4 +336,50 @@ async function waitScreen(pane: string, pred: (t: string) => boolean, ms: number
   const end = Date.now() + ms;
   while (Date.now() < end) { if (pred(screenText(pane))) return true; await sleep(120); }
   return pred(screenText(pane));
+}
+
+// ── Rewind (Esc Esc) to one of her messages ─────────────────────────────────────
+// 2.1.341: Esc Esc opens "Rewind" with her messages, cursor on "(current)" at the bottom; ↑ moves up;
+// Enter shows what can be restored for that message ("1. Restore conversation", "2. Summarize from
+// here", … depending on whether code changed). We walk ↑ until the highlighted line starts like the
+// message she clicked, so we never rewind to the wrong one, then hand the options back to the app.
+const norm = (s: string) => s.replace(/\s+/g, ' ').replace(/[…]+$/, '').trim();
+export async function rewindOpen(pane: string, text: string): Promise<{ ok: boolean; options?: { n: number; label: string }[]; error?: string }> {
+  paneOk(pane);
+  const want = norm(text).slice(0, 36);
+  if (want.length < 3) return { ok: false, error: 'That message is too short to find in the rewind list.' };
+  const c0 = chrome(pane);
+  if (!c0?.input.present) return { ok: false, error: 'The terminal has a menu open. Close it first.' };
+  await press(pane, ['Escape']); await sleep(250); await press(pane, ['Escape']);
+  if (!(await waitScreen(pane, (t) => /Rewind/.test(t) && /enter to continue/i.test(t), 2500))) {
+    await press(pane, ['Escape']);
+    return { ok: false, error: "Rewind didn't open (the agent may be busy, or there's nothing to rewind)." };
+  }
+  for (let i = 0; i < 80; i++) {
+    const sel = (capture(pane) ?? []).map((l) => l.trim()).find((l) => l.startsWith('❯ '));
+    if (sel && norm(sel.slice(2)).startsWith(want.slice(0, Math.min(want.length, norm(sel.slice(2)).length)))) {
+      await press(pane, ['Enter']);
+      if (!(await waitScreen(pane, (t) => /enter to confirm/i.test(t), 2500))) break;
+      const opts: { n: number; label: string }[] = [];
+      for (const l of capture(pane) ?? []) { const m = l.match(/^\s*(?:❯\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: Number(m[1]), label: m[2] }); }
+      return { ok: true, options: opts };
+    }
+    await press(pane, ['Up'], 40);
+  }
+  await rewindCancel(pane);
+  return { ok: false, error: "Couldn't find that message in the rewind list. Nothing changed." };
+}
+export async function rewindChoose(pane: string, n: number): Promise<{ ok: boolean }> {
+  paneOk(pane);
+  if (!/enter to confirm/i.test(screenText(pane))) throw Object.assign(new Error('The rewind menu has closed. Start again.'), { code: 'gone' });
+  if (!(n >= 1 && n <= 9)) throw new Error('bad option');
+  await press(pane, [String(n)]);
+  await sleep(200);
+  if (/enter to confirm/i.test(screenText(pane))) await press(pane, ['Enter']); // digits may only move the cursor
+  return { ok: true };
+}
+export async function rewindCancel(pane: string): Promise<{ ok: boolean }> {
+  paneOk(pane);
+  for (let i = 0; i < 3 && !chrome(pane)?.input.present; i++) { await press(pane, ['Escape']); await sleep(250); }
+  return { ok: !!chrome(pane)?.input.present };
 }
