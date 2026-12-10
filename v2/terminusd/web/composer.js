@@ -532,7 +532,9 @@ function composerHTML(s) {
     <div id="livebar" class="livebar" hidden></div>
     <div class="composer-box">
       <div id="palette" class="palette" hidden></div>
+      <div id="attach" class="attach" hidden></div>
       <form class="composer" id="composer">
+        <button type="button" class="icon-btn attach-btn" id="attach-btn" title="Attach files or photos (or paste, or drop them here)" aria-label="Attach">📎</button><input type="file" id="attach-file" multiple hidden>
         <textarea id="msg" rows="1" placeholder="Message ${esc(s?.agent ?? 'the agent')}…" autocomplete="off" spellcheck="true"></textarea>
         <button type="button" class="btn ghost" id="stop" title="Interrupt (Esc)">Stop</button>
         <button type="submit" class="btn" id="send">Send</button>
@@ -555,6 +557,62 @@ function bindComposer() {
   ta.addEventListener('click', () => { if (pal.open) updatePalette(); });
   $('composer').onsubmit = (e) => { e.preventDefault(); submit(); };
   $('stop').onclick = () => stopAgent($('stop'));
+  bindAttach();
   $('hint').textContent = matchMedia('(pointer: coarse)').matches ? '' : '/ commands · @ files · ! shell · ⇧Tab mode · ↑ history · Esc stops · Esc Esc rewind · ⌥P model';
   renderStatus();
+}
+
+// ── Attachments: paste, drop, 📎 or a phone photo ────────────────────────────
+// Each file uploads to the host straight away (a chip shows it travelling), and goes into the
+// message as "@<path>" when you send. Sending waits for uploads still on their way.
+const Attach = { bySession: {} };
+const attList = () => (Attach.bySession[current] ??= []);
+let attSeq = 0;
+function attachFiles(files) {
+  if (!current) return;
+  for (const f of [...files]) {
+    if (f.size > 25 * 1024 * 1024) { flash(`${f.name || 'That file'} is over 25 MB.`); continue; }
+    const a = { id: ++attSeq, name: f.name || (f.type.startsWith('image/') ? 'pasted-image.' + (f.type.split('/')[1] || 'png') : 'file'), size: f.size, status: 'up', thumb: f.type.startsWith('image/') ? URL.createObjectURL(f) : null };
+    attList().push(a); renderAttach();
+    const sid = current;
+    const rd = new FileReader();
+    rd.onload = async () => {
+      try {
+        const data = String(rd.result).split(',')[1] || '';
+        const r = await api('api/upload', { name: a.name, data });
+        a.status = 'ok'; a.path = r.path;
+      } catch (e) { a.status = 'err'; a.error = e.message; }
+      if (current === sid) renderAttach();
+    };
+    rd.onerror = () => { a.status = 'err'; a.error = "couldn't read the file"; renderAttach(); };
+    rd.readAsDataURL(f);
+  }
+}
+function renderAttach() {
+  const el = $('attach'); if (!el) return;
+  const L = attList();
+  el.hidden = !L.length;
+  setHTML(el, L.map((a) => `<span class="att ${a.status}" title="${esc(a.status === 'err' ? a.error : a.path || 'Uploading…')}">${a.thumb ? `<img src="${a.thumb}" alt="">` : '<span class="att-ico">📄</span>'}<span class="att-n">${esc(a.name)}</span>${a.status === 'up' ? '<span class="spinner"></span>' : a.status === 'err' ? '<b>!</b>' : ''}<button type="button" data-rm="${a.id}" aria-label="Remove">×</button></span>`).join(''));
+  for (const b of el.querySelectorAll('[data-rm]')) b.onclick = () => { const i = attList().findIndex((x) => x.id === Number(b.dataset.rm)); if (i >= 0) { const [a] = attList().splice(i, 1); if (a.thumb) URL.revokeObjectURL(a.thumb); } renderAttach(); };
+}
+/** For submit(): the text to append, or null if something is still uploading. */
+function attachmentText() {
+  const L = attList();
+  if (L.some((a) => a.status === 'up')) return null;
+  return L.filter((a) => a.status === 'ok').map((a) => '@' + a.path).join(' ');
+}
+function clearAttachments() { for (const a of attList()) if (a.thumb) URL.revokeObjectURL(a.thumb); Attach.bySession[current] = []; renderAttach(); }
+function bindAttach() {
+  const ta = $('msg'), box = document.querySelector('.composer-box');
+  ta.addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.length) { e.preventDefault(); attachFiles(files); }
+  });
+  const zone = document.querySelector('.convo') || box;
+  zone.addEventListener('dragover', (e) => { if ([...(e.dataTransfer?.types ?? [])].includes('Files')) { e.preventDefault(); box.classList.add('dropping'); } });
+  zone.addEventListener('dragleave', (e) => { if (!zone.contains(e.relatedTarget)) box.classList.remove('dropping'); });
+  zone.addEventListener('drop', (e) => { if (e.dataTransfer?.files?.length) { e.preventDefault(); box.classList.remove('dropping'); attachFiles(e.dataTransfer.files); ta.focus(); } });
+  $('attach-btn').onclick = () => $('attach-file').click();
+  $('attach-file').onchange = (e) => { attachFiles(e.target.files); e.target.value = ''; };
+  renderAttach();
 }

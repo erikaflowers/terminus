@@ -10,7 +10,7 @@ export type Ev =
   | { n: number; t: string; kind: 'user'; text: string }
   | { n: number; t: string; kind: 'assistant'; text: string }
   | { n: number; t: string; kind: 'command'; text: string }
-  | { n: number; t: string; kind: 'tool'; id: string; name: string; title: string; detail?: string; diff?: { old: string; new: string } }
+  | { n: number; t: string; kind: 'tool'; id: string; name: string; title: string; detail?: string; diff?: { old: string; new: string }; files?: string[]; caption?: string }
   | { n: number; t: string; kind: 'result'; id: string; text: string; error: boolean }
   | { n: number; t: string; kind: 'compact'; text: string };
 
@@ -30,6 +30,7 @@ export interface Meta {
   lastUser?: string;        // what Allison last said to it
   lastUserAt?: string;
   pending?: { id: string; name: string; input: any }; // a question or plan waiting for her answer
+  sent?: string[];          // files the agent sent her (SendUserFile): the only non-upload files the app may open
   touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
@@ -99,6 +100,8 @@ export class Transcript {
   meta: Meta = { prs: [], files: [], links: [], touched: {} };
 
   sidechain: boolean;           // subagent transcripts are all sidechain lines; read them
+  pings: { t: string; text: string }[] = []; // PushNotification calls not yet passed on (server drains this)
+  private primed = false;       // the first read is history: don't ping for it
 
   constructor(path: string, opts: { sidechain?: boolean } = {}) {
     this.path = path;
@@ -126,6 +129,7 @@ export class Transcript {
       }
     } finally { closeSync(fd); }
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
+    this.primed = true;
     return true;
   }
 
@@ -196,6 +200,12 @@ export class Transcript {
         const ev: any = { t, kind: 'tool', id: b.id, name, title: redact(tt.title) };
         if (tt.detail) ev.detail = redact(String(tt.detail));
         if (tt.diff) ev.diff = { old: redact(tt.diff.old), new: redact(tt.diff.new) };
+        if (name === 'SendUserFile' && Array.isArray(b.input?.files)) {
+          ev.files = b.input.files.map((f: unknown) => String(f)).slice(0, 20);
+          ev.caption = b.input.caption ? redact(String(b.input.caption).slice(0, 2000)) : undefined;
+          m.sent = [...new Set([...(m.sent ?? []), ...ev.files])].slice(-200);
+        }
+        if (name === 'PushNotification' && this.primed) this.pings.push({ t, text: redact(String(b.input?.message ?? b.input?.title ?? '').slice(0, 300)) });
         this.push(ev);
         m.lastKind = 'tool';
         m.nowDoing = ev.title;

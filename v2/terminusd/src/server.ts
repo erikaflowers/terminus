@@ -12,7 +12,7 @@ import { Transcript } from './transcript.ts';
 import { redact } from './redact.ts';
 import { listProjects, browse } from './projects.ts';
 import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus, PROJECTS } from './repo.ts';
-import { readFileSync as readF, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync as readF, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 
 // Pinned repos per session (Allison's choice beats the guess). Small JSON file, survives restarts.
@@ -45,6 +45,7 @@ import { commandsFor, filesFor } from './slash.ts';
 import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
 import { ingest, eventsOf, facts, forget, subscribe, broadcast, feedStats } from './events.ts';
 import { subagentsOf, subagentEvents } from './subagents.ts';
+import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -77,7 +78,11 @@ function scan() {
     sessions = listClaude(panes);
     const claudePanes = new Set(sessions.map((s) => s.paneId).filter(Boolean));
     otherPanes = panes.filter((p) => !claudePanes.has(p.paneId));
-    for (const s of sessions) transcriptFor(s);
+    for (const s of sessions) {
+      const t = transcriptFor(s);
+      // An agent pinged her on purpose (PushNotification): pass it to the apps for a notification.
+      while (t?.pings.length) { const p = t.pings.shift()!; broadcast('ping', { sid: s.id, agent: s.agent, text: p.text }); }
+    }
     for (const id of transcripts.keys()) if (!sessions.some((s) => s.id === id)) transcripts.delete(id);
     forget(new Set(sessions.map((s) => s.id)));
     scannedAt = new Date().toISOString();
@@ -201,6 +206,27 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, { events: ev });
   }
   if (path === '/api/events') return subscribe(req, res);
+  if (path === '/api/sent') {
+    // A file an agent sent her with SendUserFile. Only paths that session's transcript names.
+    const s = sessions.find((x) => x.id === url.searchParams.get('sid'));
+    const p = url.searchParams.get('path') ?? '';
+    const t = s ? transcripts.get(s.id) : undefined;
+    if (!t?.meta.sent?.includes(p) || /(^|\/)(\.env|\.ssh|id_[a-z0-9]+|[^/]*\.(pem|key))(\/|$)/i.test(p)) return send(res, 404, 'not found', 'text/plain');
+    try {
+      const st = statSync(p);
+      if (!st.isFile() || st.size > 25 << 20) return send(res, 404, 'not found', 'text/plain');
+      const ext = (p.split('.').pop() || '').toLowerCase();
+      const type = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', pdf: 'application/pdf', svg: 'text/plain; charset=utf-8', html: 'text/plain; charset=utf-8' } as Record<string, string>)[ext] ?? 'text/plain; charset=utf-8';
+      let buf: Buffer = readFileSync(p);
+      if (type.startsWith('text/')) buf = Buffer.from(redact(buf.toString('utf8')));
+      return send(res, 200, buf, type);
+    } catch { return send(res, 404, 'not found', 'text/plain'); }
+  }
+  if (path === '/api/upload') {
+    const f = readUpload(url.searchParams.get('path') ?? '');
+    if (!f) return send(res, 404, 'not found', 'text/plain');
+    return send(res, 200, f.buf, f.type);
+  }
 
   const sub = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(screen|commands|files|models)$/);
   if (sub) {
@@ -326,7 +352,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     return json(res, { ok: !!ev });
   }
   let body: any;
-  try { body = await readBody(req); } catch (e: any) { return json(res, { error: e.message }, 400); }
+  try { body = await readBody(req, path === '/api/upload' ? Math.ceil(MAX_UPLOAD * 1.4) + 4096 : undefined); } catch (e: any) { return json(res, { error: e.message === 'message too long' && path === '/api/upload' ? 'files are limited to 25 MB' : e.message }, 400); }
   if (req.headers['x-terminus'] !== '1' || !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
     return json(res, { error: 'missing X-Terminus header' }, 403);
   }
@@ -408,6 +434,11 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       saveState();
       log(`pin ${pin[1].slice(0, 8)} -> ${body.dir ? base(String(body.dir)) : '(auto)'}`);
       return json(res, { ok: true });
+    }
+    if (path === '/api/upload') {
+      const r = saveUpload(String(body.name ?? 'file'), String(body.data ?? ''));
+      log(`upload ${r.bytes} bytes -> ${r.path.replace(homedir(), '~')}`);
+      return json(res, { ok: true, ...r });
     }
     if (path === '/api/launch') {
       const sess = launch(String(body.agent ?? ''), body.project ? String(body.project) : undefined);

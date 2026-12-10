@@ -367,7 +367,10 @@ function toBottom(smooth) { const sc = $('scroll'); if (sc) sc.scrollTo({ top: s
 
 async function submit(clear) {
   const ta = $('msg');
-  const text = ta.value;
+  const att = attachmentText();
+  if (att === null) { flash('Still uploading. Send again in a moment.'); nudge($('send')); return; }
+  const typed = ta.value;
+  const text = att ? (typed.trim() ? typed.replace(/\s+$/, '') + '\n\n' + att : att) : typed;
   if (!text.trim() || !convo) return;
   const c = convo;
   saveDraftNow(); closePalette();
@@ -381,7 +384,8 @@ async function submit(clear) {
     const r = await act(`${c.id}:send`, () => api(`api/session/${c.id}/send`, clear ? { text, clear: true } : { text }), { label: 'Sending', el: $('send') });
     if (r?.absorbed) { if (pend) c.pending = c.pending.filter((p) => p !== pend); return; }
     if (r?.chrome) c.chrome = r.chrome;
-    if (ta.value === text) ta.value = '';
+    if (ta.value === typed) ta.value = '';
+    if (att) clearAttachments();
     drafts[c.id] = ''; Drafts.set(c.id, ta.value); autosize();
     ta.closest('.composer')?.classList.remove('shell');
     if (history[history.length - 1] !== text) { history.push(text); while (history.length > 50) history.shift(); localStorage.setItem('terminus.history', JSON.stringify(history)); }
@@ -473,9 +477,34 @@ function renderPrompt() {
   if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
 
+function sentNode(e) {
+  const d = document.createElement('div');
+  d.className = 'msg-sent';
+  const sid = convo?.id;
+  const href = (f) => `${BASE}api/sent?sid=${encodeURIComponent(sid)}&path=${encodeURIComponent(f)}`;
+  d.innerHTML = `<div class="sent-head">📎 Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
+    <div class="msg-files">${e.files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
+      ? `<a href="${href(f)}" target="_blank" rel="noopener"><img src="${href(f)}" alt="${esc(f.split('/').pop())}" loading="lazy"></a>`
+      : /\.md$/i.test(f) ? `<button class="att" data-sentmd="${esc(f)}">📄 <span class="att-n">${esc(f.split('/').pop())}</span></button>`
+      : `<a class="att" href="${href(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`;
+  for (const b of d.querySelectorAll('[data-sentmd]')) b.onclick = async () => {
+    try { const r = await fetch(href(b.dataset.sentmd)); const t = await r.text(); if (!r.ok) throw new Error(t); showDoc(b.dataset.sentmd.split('/').pop(), t); } catch (err) { flash("Can't open it: " + err.message); }
+  };
+  return d;
+}
+
 function eventNode(e) {
   const d = document.createElement('div');
-  if (e.kind === 'user') { d.className = 'msg-user'; d.title = clock(e.t); d.textContent = e.text; }
+  if (e.kind === 'user') {
+    d.className = 'msg-user'; d.title = clock(e.t);
+    // Files she attached ("@~/.terminus/uploads/…") show as thumbnails or file chips, not paths.
+    const UP = /@(\/[^\s]*\/\.terminus\/uploads\/[^\s]+)/g;
+    const files = [...e.text.matchAll(UP)].map((m) => m[1]);
+    d.textContent = files.length ? e.text.replace(UP, '').trim() : e.text;
+    if (files.length) d.insertAdjacentHTML('beforeend', `<div class="msg-files">${files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
+      ? `<a href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener"><img src="${BASE}api/upload?path=${encodeURIComponent(f)}" alt="" loading="lazy"></a>`
+      : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);
+  }
   else if (e.kind === 'assistant') { d.className = 'msg-assistant'; d.innerHTML = md(e.text); }
   else if (e.kind === 'command') { d.className = 'marker'; d.textContent = '/' + e.text.replace(/^\//, ''); }
   else if (e.kind === 'compact') { d.className = 'divider'; d.textContent = e.text; }
@@ -520,6 +549,11 @@ function buildNodes(events, state) {
       const dv = document.createElement('div'); dv.className = 'divider';
       dv.textContent = new Date(e.t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
       frag.appendChild(dv); state.lastDay = day; state.toolsEl = null;
+    }
+    if (e.kind === 'tool' && e.name === 'SendUserFile' && e.files?.length) {
+      // Files the agent handed her: shown as attachments in the conversation, not as a tool step.
+      frag.appendChild(sentNode(e)); state.toolsEl = null;
+      continue;
     }
     if (e.kind === 'tool') {
       if (!state.toolsEl) { state.toolsEl = document.createElement('div'); state.toolsEl.className = 'tools'; frag.appendChild(state.toolsEl); }
@@ -661,9 +695,12 @@ function bindRepo(el) {
 async function openDoc(dir, path) {
   let d;
   try { d = await api(`api/doc?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(path)}`); } catch (e) { alert('Could not open: ' + e.message); return; }
+  showDoc(path, d.text);
+}
+function showDoc(title, text) {
   const m = document.createElement('div');
   m.className = 'modal-backdrop';
-  m.innerHTML = `<div class="modal doc"><div class="modal-head"><h2>${esc(path)}</h2><button class="icon-btn" data-close>✕</button></div><div class="msg-assistant">${md(d.text)}</div></div>`;
+  m.innerHTML = `<div class="modal doc"><div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close>✕</button></div><div class="msg-assistant">${md(text)}</div></div>`;
   m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-close]')) m.remove(); });
   document.body.appendChild(m);
 }

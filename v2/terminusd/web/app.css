@@ -573,3 +573,25 @@ html[data-net="stale"] .composer-hint::before { content: 'Catching up with the h
 .plan-body { max-height: 46vh; overflow: auto; padding: 10px 12px; border-radius: 9px; background: var(--bg-primary); border: 1px solid var(--border-light, #eee); font-size: 14px; }
 .qf-note { display: flex; gap: 8px; align-items: flex-end; }
 .qf-note textarea { flex: 1; resize: vertical; border: 1px solid var(--border); border-radius: 9px; padding: 7px 10px; font: inherit; font-size: 14px; background: var(--bg-primary); }
+
+/* ── Attachments ─────────────────────────────────────────────────────────── */
+.attach { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 10px 0; }
+.att { display: inline-flex; align-items: center; gap: 6px; padding: 3px 4px 3px 3px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-primary); font-size: 12.5px; max-width: 240px; }
+.att img { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; }
+.att .att-ico { width: 34px; text-align: center; }
+.att .att-n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.att.up { opacity: .75; }
+.att.err { border-color: #E3A89C; background: #FBE4DE; }
+.att button { width: 20px; height: 20px; border-radius: 5px; color: var(--text-muted); flex: none; }
+.att button:hover { background: var(--bg-tertiary); }
+.att .spinner { width: 12px; height: 12px; }
+.attach-btn { width: 32px; height: 32px; align-self: flex-end; border: none; background: none; font-size: 16px; }
+.composer-box.dropping { outline: 2px dashed var(--accent); outline-offset: 2px; }
+.msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.msg-files img { max-width: 220px; max-height: 160px; border-radius: 8px; display: block; }
+.msg-user:empty, .msg-user:has(> .msg-files:only-child) { background: none; padding: 0; }
+.msg-sent { align-self: flex-start; max-width: 85%; border: 1px solid var(--border); background: var(--bg-card); border-radius: 12px; padding: 10px 12px; }
+.sent-head { font-size: 12.5px; color: var(--text-muted); font-weight: 600; }
+.sent-cap { font-size: 14px; margin-top: 4px; }
+.sent-cap > :first-child { margin-top: 0; } .sent-cap > :last-child { margin-bottom: 0; }
+button.att { cursor: pointer; }

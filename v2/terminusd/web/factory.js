@@ -370,4 +370,14 @@ function startFeed() {
   };
   es.addEventListener('hook', kick);
   es.addEventListener('state', kick);
+  es.addEventListener('ping', (e) => { try { notifyPing(JSON.parse(e.data)); } catch {} });
+}
+
+// Pings: an agent called PushNotification on purpose. Notify on this device (the desktop app
+// shows these as Mac notifications) and badge the Factory.
+function notifyPing(d) {
+  if (!('Notification' in window)) return;
+  const show = () => { const n = new Notification(`${d.agent}`, { body: d.text || 'Pinged you', tag: 'ping-' + d.sid }); n.onclick = () => { window.focus(); location.hash = 's=' + d.sid; }; };
+  if (Notification.permission === 'granted') show();
+  else if (Notification.permission !== 'denied') Notification.requestPermission().then((p) => p === 'granted' && show());
 }
