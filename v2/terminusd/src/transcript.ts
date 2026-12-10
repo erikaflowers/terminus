@@ -4,6 +4,7 @@
 
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
 import { redact } from './redact.ts';
+import { projectDirOf } from './repo.ts';
 
 export type Ev =
   | { n: number; t: string; kind: 'user'; text: string }
@@ -24,6 +25,8 @@ export interface Meta {
   lastKind?: string;
   nowDoing?: string;
   model?: string;
+  lastText?: string;        // the agent's latest words, for the table view
+  touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
 const MAX_EVENTS = 4000;
@@ -81,7 +84,7 @@ export class Transcript {
   partial = '';
   events: Ev[] = [];
   seq = 0;
-  meta: Meta = { prs: [], files: [], links: [] };
+  meta: Meta = { prs: [], files: [], links: [], touched: {} };
 
   constructor(path: string) {
     this.path = path;
@@ -91,7 +94,7 @@ export class Transcript {
   update(): boolean {
     let size: number;
     try { size = statSync(this.path).size; } catch { return false; }
-    if (size < this.offset) { this.offset = 0; this.partial = ''; this.events = []; this.meta = { prs: [], files: [], links: [] }; }
+    if (size < this.offset) { this.offset = 0; this.partial = ''; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
     if (size === this.offset) return false;
     const fd = openSync(this.path, 'r');
     try {
@@ -166,6 +169,7 @@ export class Transcript {
       if (b?.type === 'text' && b.text?.trim()) {
         const txt = redact(clip(b.text, MAX_TEXT));
         this.push({ t, kind: 'assistant', text: txt });
+        m.lastText = txt.slice(0, 400);
         for (const u of txt.match(URL_RE) ?? []) if (!m.links.includes(u)) m.links.push(u);
         m.lastKind = 'assistant';
       } else if (b?.type === 'tool_use') {
@@ -177,6 +181,7 @@ export class Transcript {
         this.push(ev);
         m.lastKind = 'tool';
         m.nowDoing = ev.title;
+        this.touch(b.input);
         if ((name === 'Edit' || name === 'Write') && b.input?.file_path) {
           const f = tidy(b.input.file_path);
           m.files = [f, ...m.files.filter((x) => x !== f)].slice(0, 40);
@@ -187,6 +192,20 @@ export class Transcript {
       }
     }
     if (m.links.length > 60) m.links.splice(0, m.links.length - 60);
+  }
+
+  // Which project folders does this tool call point at? Paths under ~/claude projects in any field.
+  private touch(input: any) {
+    const s = JSON.stringify(input ?? {});
+    const re = /(?:~|\$HOME|\/Users\/[^/"\\]+)\/claude projects\/([A-Za-z0-9._-]+)/g;
+    const seen = new Set<string>();
+    for (const m of s.matchAll(re)) {
+      const dir = projectDirOf('~/claude projects/' + m[1]);
+      if (!dir || seen.has(dir)) continue;
+      seen.add(dir);
+      const cur = this.meta.touched[dir] ?? { n: 0, last: 0 };
+      this.meta.touched[dir] = { n: cur.n + 1, last: this.seq };
+    }
   }
 
   private userText(t: string, raw: string) {

@@ -10,6 +10,32 @@ import { hostname } from 'node:os';
 import { listPanes, listClaude, type ClaudeSession, type Pane } from './scan.ts';
 import { Transcript } from './transcript.ts';
 import { redact } from './redact.ts';
+import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus, PROJECTS } from './repo.ts';
+import { readFileSync as readF, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { homedir } from 'node:os';
+
+// Pinned repos per session (Allison's choice beats the guess). Small JSON file, survives restarts.
+const STATE_FILE = join(homedir(), '.config', 'terminus', 'state.json');
+let store: { pins: Record<string, string> } = { pins: {} };
+try { store = { pins: {}, ...JSON.parse(readF(STATE_FILE, 'utf8')) }; } catch { /* first run */ }
+const saveState = () => { try { mkdirSync(dirname(STATE_FILE), { recursive: true }); writeFileSync(STATE_FILE, JSON.stringify(store, null, 2)); } catch (e) { console.error('state not saved', e); } };
+
+/** The repo this session is about: the pin, else the folder its tools touched last (home repo only as a fallback). */
+function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidates: string[] } {
+  const t = transcripts.get(s.id);
+  const touched = Object.entries(t?.meta.touched ?? {}).sort((a, b) => b[1].last - a[1].last);
+  const home = projectDirOf(s.cwd.replace(/^~/, homedir()));
+  const candidates = touched.map(([d]) => d).filter((d) => existsSync(d)).slice(0, 6);
+  if (store.pins[s.id] && existsSync(store.pins[s.id])) return { dir: store.pins[s.id], pinned: true, candidates };
+  // Crew agents live in Matilda/agent-*, so their home repo is only a fallback. Anyone else's folder is their repo.
+  const crewHome = /\/agent-[a-z0-9]+(\/|$)/.test(s.cwd);
+  const recent = touched.filter(([d]) => (!crewHome || d !== home) && existsSync(d));
+  if (!crewHome && home && existsSync(home) && !touched.some(([d]) => d === home)) recent.push([home, { n: 0, last: 0 }]);
+  const dir = recent[0]?.[0] ?? home ?? undefined;
+  if (home && !candidates.includes(home)) candidates.push(home);
+  return { dir, pinned: false, candidates };
+}
+const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
 import { sendText, sendKey, promptLines, listAgents, launch } from './actions.ts';
 
@@ -59,7 +85,8 @@ function summary(s: ClaudeSession) {
     tmux: s.tmuxSession, pane: s.paneId, pid: s.pid, version: s.version, startedAt: s.startedAt,
     state: state(s, t), status: s.status,
     title: m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
-    prs: m?.prs ?? [], model: m?.model,
+    prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
+    repo: base(repoChoice(s).dir),
   };
 }
 
@@ -103,8 +130,12 @@ function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (path === '/api/host') {
     return json(res, {
-      host: HOST, scannedAt,
-      sessions: sessions.map(summary),
+      host: HOST, scannedAt, providers: providerStatus,
+      sessions: sessions.map((s) => {
+        const x: any = summary(s);
+        if (s.waiting && s.paneId) { try { x.prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
+        return x;
+      }),
       panes: otherPanes.map((p) => ({ session: p.session, window: p.window, windowName: p.windowName, command: p.command, path: p.path, attached: p.attached })),
     });
   }
@@ -119,14 +150,26 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     if (before) return json(res, { events: t ? t.before(before) : [], first: t?.events[0]?.n ?? 0 });
     let prompt: string[] | undefined;
     if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
+    const choice = repoChoice(s);
+    const info = choice.dir ? repoInfo(choice.dir) : null;
     return json(res, {
       session: summary(s),
       prompt,
+      repo: info ? { ...info, pinned: choice.pinned, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
+      providers: providerStatus,
       first: t?.events[0]?.n ?? 0,
       events: t ? t.since(since) : [],
       seq: t?.seq ?? 0,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs } : null,
     });
+  }
+
+  if (path === '/api/doc') {
+    const dir = projectDirOf(url.searchParams.get('dir') ?? '');
+    const rel = url.searchParams.get('path') ?? '';
+    const txt = dir ? readDoc(dir, rel) : null;
+    if (txt === null) return json(res, { error: 'not available' }, 404);
+    return json(res, { path: rel, text: redact(txt) });
   }
 
   if (path === '/api/agents') {
@@ -177,6 +220,17 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       setTimeout(scan, 400);
       return json(res, { ok: true });
     }
+    const pin = path.match(/^\/api\/session\/([0-9a-f-]{36})\/repo$/);
+    if (pin) {
+      if (body.dir) {
+        const dir = projectDirOf(String(body.dir));
+        if (!dir || !existsSync(dir)) return json(res, { error: 'not a project folder' }, 400);
+        store.pins[pin[1]] = dir;
+      } else delete store.pins[pin[1]];
+      saveState();
+      log(`pin ${pin[1].slice(0, 8)} -> ${body.dir ? base(String(body.dir)) : '(auto)'}`);
+      return json(res, { ok: true });
+    }
     if (path === '/api/launch') {
       const sess = launch(String(body.agent ?? ''), body.project ? String(body.project) : undefined);
       log(`launch ${sess}`);
@@ -192,4 +246,6 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
 
 scan();
 setInterval(scan, 2000);
+refreshProviderStatus();
+setInterval(refreshProviderStatus, 5 * 60_000);
 createServer(handle).listen(PORT, BIND, () => console.log(`terminusd on http://${BIND}:${PORT} (${sessions.length} Claude sessions on ${HOST})`));

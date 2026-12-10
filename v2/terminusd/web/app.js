@@ -94,6 +94,10 @@ let host = null;
 let current = null;            // selected session id
 let convo = null;              // { id, seq, first, results, pending, lastDay, toolsEl, session, meta, prompt }
 let showInspector = true;
+let providers = {};
+let mapView = localStorage.getItem('terminus.mapView') || 'table';
+let mapSort = localStorage.getItem('terminus.mapSort') || 'recent';
+const rowDrafts = {};
 const history = JSON.parse(localStorage.getItem('terminus.history') || '[]');
 const drafts = {};             // unsent text per session
 
@@ -129,9 +133,10 @@ async function api(path, body) {
 async function loadHost() {
   try {
     host = await api('api/host');
+    providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
     renderNav();
-    if (!current) { renderHome(); renderInspector(); }
+    if (!current) { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
   } catch (e) { $('host').textContent = 'host unreachable'; }
 }
 
@@ -143,7 +148,7 @@ async function loadConvo() {
   try {
     const d = await api(`api/session/${c.id}?since=${c.seq}`);
     if (convo !== c) return;
-    c.session = d.session; c.meta = d.meta; c.prompt = d.prompt || null;
+    c.session = d.session; c.meta = d.meta; c.prompt = d.prompt || null; c.repo = d.repo || null; providers = d.providers || providers;
     const fresh = d.events.filter((e) => e.n > c.seq);
     if (!c.loaded) { c.oldest = fresh.length ? fresh[0].n : d.seq + 1; c.first = d.first; }
     appendEvents(fresh, !c.loaded);
@@ -189,13 +194,79 @@ function renderHome() {
   const att = host.sessions.filter((s) => s.state !== 'idle')
     .sort((a, b) => (a.state === 'waiting' ? -1 : 1) - (b.state === 'waiting' ? -1 : 1))
     .map((s) => `<a class="attn ${s.state}" href="#s=${s.id}">${avatar(s)} <b>${esc(s.agent)}</b>&nbsp;${s.state === 'waiting' ? 'needs a yes' : 'is working'}</a>`).join('');
-  let h = `<div class="map"><div class="attention">${att || '<span class="attn">Everyone\'s idle.</span>'}</div>`;
-  for (const [name, list] of groups()) h += `<h2>${esc(name)}</h2><div class="cards">` + list.map(card).join('') + '</div>';
+  // Keep anything typed in the table's reply boxes across refreshes.
+  const focusId = document.activeElement?.dataset?.reply;
+  const caret = focusId ? document.activeElement.selectionStart : 0;
+  for (const i of document.querySelectorAll('input[data-reply]')) rowDrafts[i.dataset.reply] = i.value;
+  let h = `<div class="map"><div class="map-bar"><div class="attention">${att || '<span class="attn">Everyone\'s idle.</span>'}</div>
+    <div class="seg">${['table', 'cards'].map((v) => `<button data-view="${v}" class="${mapView === v ? 'on' : ''}">${v === 'table' ? 'Table' : 'Cards'}</button>`).join('')}</div></div>`;
+  if (mapView === 'table') h += tableHTML();
+  else for (const [name, list] of groups()) h += `<h2>${esc(name)}</h2><div class="cards">` + list.map(card).join('') + '</div>';
   if (host.panes.length) h += `<h2>Other tmux panes</h2><div class="panes">` + host.panes.map((p) => `<div class="pane"><b>${esc(p.session)}</b> · ${esc(p.windowName)}<br><span class="chip">${esc(p.command)}</span> <span class="ts">${esc(p.path)}</span></div>`).join('') + '</div>';
   const keep = $('center').scrollTop;
   $('center').innerHTML = h + '</div>';
   $('center').scrollTop = keep;
+  bindMap(focusId, caret);
 }
+const SORTS = { recent: 'Latest activity', needs: 'Needs me first', agent: 'Agent', repo: 'Repo' };
+function sortedSessions() {
+  const L = (s) => (s.lastAt ? Date.parse(s.lastAt) : 0);
+  const rank = { waiting: 0, working: 1, idle: 2 };
+  const list = (host?.sessions ?? []).slice();
+  if (mapSort === 'needs') list.sort((a, b) => rank[a.state] - rank[b.state] || L(b) - L(a));
+  else if (mapSort === 'agent') list.sort((a, b) => a.agent.localeCompare(b.agent));
+  else if (mapSort === 'repo') list.sort((a, b) => (a.repo || '~').localeCompare(b.repo || '~') || L(b) - L(a));
+  else list.sort((a, b) => L(b) - L(a));
+  return list;
+}
+function tableHTML() {
+  const rows = sortedSessions().map((s) => {
+    let latest, actions = '';
+    if (s.state === 'waiting' && s.prompt) {
+      const p = parsePrompt(s.prompt);
+      latest = `<div class="q">❓ ${esc(p.question)}</div>`;
+      actions = `<div class="row-opts">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}">${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost" data-key="Escape" data-sid="${s.id}">Esc</button></div>`;
+    } else if (s.state === 'working') latest = `<div class="now">⟳ ${esc(s.nowDoing || 'Working…')}</div>`;
+    else latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
+    return `<tr class="${s.state}">
+      <td class="c-light"><span class="dot ${s.state}"></span></td>
+      <td class="c-agent"><a href="#s=${s.id}">${avatar(s)}<span><b>${esc(s.agent)}</b><span class="ts">${esc(s.tmux || '')}</span></span></a></td>
+      <td class="c-repo">${s.repo ? `<span class="repo-chip">⎇ ${esc(s.repo)}</span>` : '<span class="muted">—</span>'}<div class="ts">${esc(s.title || '')}</div></td>
+      <td class="c-latest">${latest}${actions}</td>
+      <td class="c-when">${esc(ago(s.lastAt))}</td>
+      <td class="c-act">
+        <form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm" type="submit">Send</button></form>
+        <div class="row-btns">${s.state === 'working' ? `<button class="btn sm ghost" data-key="Escape" data-sid="${s.id}">Stop</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
+      </td></tr>`;
+  }).join('');
+  return `<div class="table-bar"><label class="muted">Sort <select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === mapSort ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+    <div class="table-wrap"><table class="sessions"><thead><tr><th></th><th>Agent</th><th>Repo</th><th>Latest</th><th>When</th><th>Quick reply</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function bindMap(focusId, caret) {
+  for (const b of document.querySelectorAll('.seg button[data-view]')) b.onclick = () => { mapView = b.dataset.view; localStorage.setItem('terminus.mapView', mapView); renderHome(); };
+  const sel = document.querySelector('select[data-sort]');
+  if (sel) sel.onchange = () => { mapSort = sel.value; localStorage.setItem('terminus.mapSort', mapSort); renderHome(); };
+  for (const i of document.querySelectorAll('input[data-reply]')) {
+    i.value = rowDrafts[i.dataset.reply] || '';
+    i.oninput = () => { rowDrafts[i.dataset.reply] = i.value; };
+    if (i.dataset.reply === focusId) { i.focus(); try { i.setSelectionRange(caret, caret); } catch {} }
+  }
+  for (const f of document.querySelectorAll('form.row-reply')) f.onsubmit = async (e) => {
+    e.preventDefault();
+    const sid = f.dataset.sid, inp = f.querySelector('input'), text = inp.value;
+    if (!text.trim()) return;
+    const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = '…';
+    try { await api(`api/session/${sid}/send`, { text }); rowDrafts[sid] = ''; inp.value = ''; btn.textContent = 'Sent ✓'; }
+    catch (err) { btn.textContent = 'Failed'; alert('Not sent: ' + err.message); }
+    setTimeout(() => { btn.disabled = false; btn.textContent = 'Send'; }, 1500);
+  };
+  for (const b of document.querySelectorAll('button[data-key][data-sid]')) b.onclick = async () => {
+    b.disabled = true;
+    try { await api(`api/session/${b.dataset.sid}/key`, { key: b.dataset.key }); b.textContent = '✓'; setTimeout(loadHost, 600); }
+    catch (err) { alert("Didn't reach the session: " + err.message); b.disabled = false; }
+  };
+}
+
 function card(s) {
   const prs = s.prs.length ? `<span class="chip">${s.prs.length} PR${s.prs.length > 1 ? 's' : ''}</span>` : '';
   return `<a class="card" href="#s=${s.id}" style="--c:${color(s.agentKey)}">
@@ -296,6 +367,15 @@ function renderPending() {
   const late = now - p.at > 20000;
   el.hidden = false;
   el.innerHTML = `<span class="spinner"></span> ${late ? 'Sent, but it hasn\'t shown up in the conversation yet. Check the terminal (it may be waiting on something).' : p.queued || convo.session?.state === 'working' ? 'Sent. It will be read when the agent finishes its current step.' : 'Sent…'}`;
+}
+
+function parsePrompt(lines) {
+  const opts = [];
+  for (const l of lines || []) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
+  const body = (lines || []).filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
+    .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  const question = body.split('\n').map((x) => x.replace(/^[⏺●☐\s]+/, '').trim()).filter(Boolean).reverse().find((x) => /\?$/.test(x)) || body.split('\n').filter(Boolean).pop() || '';
+  return { opts, body, question };
 }
 
 function renderPrompt() {
@@ -407,7 +487,7 @@ function renderTop() {
   if (!s) return;
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
-    <div class="sub">${esc(s.cwd)}${s.branch ? ' · ' + esc(s.branch) : ''}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
+    <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Repo of interest${convo.repo.pinned ? ' (pinned)' : ' (last touched)'}">⎇ ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
     <button class="icon-btn" id="tog-insp" aria-label="Inspector" title="Inspector">☰</button>`;
   $('tog-insp').onclick = () => {
@@ -425,6 +505,7 @@ function renderInspector() {
     const working = host?.sessions.filter((s) => s.state === 'working').length ?? 0;
     const waiting = host?.sessions.filter((s) => s.state === 'waiting').length ?? 0;
     el.innerHTML = `<div class="insp-sec"><h3>Host</h3><dl class="kv"><dt>Machine</dt><dd>${esc(host?.host ?? '')}</dd><dt>Agents</dt><dd>${n} (${working} working, ${waiting} waiting)</dd><dt>Panes</dt><dd>${host?.panes.length ?? 0} other tmux panes</dd><dt>Updated</dt><dd>${esc(clock(host?.scannedAt))}</dd></dl></div>
+      <div class="insp-sec"><h3>Services status</h3>${Object.entries(providers).map(([id, st]) => `<div class="svc-row"><span class="light ${LIGHT[st.indicator] || 'unk'}"></span>${esc(PNAMES[id] || id)} <span class="ts">${esc(st.description)}</span></div>`).join('') || '<div class="empty">Checking…</div>'}</div>
       <div class="insp-sec"><h3>Still to come in P1</h3><div class="soon">The Mac app and menu-bar companion, Places (every tailnet page) and the projects list. Then P2: a shared plan and checklist you and the agent both edit.</div></div>`;
     return;
   }
@@ -434,10 +515,10 @@ function renderInspector() {
   const prs = s.prs.length ? s.prs.slice().reverse().slice(0, 8).map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc((p.repo || '').split('/').pop())} #${esc(p.number ?? '')}</a>`).join('') + (s.prs.length > 8 ? `<div class="empty">and ${s.prs.length - 8} earlier</div>` : '') : '<div class="empty">None</div>';
   const files = m?.files?.length ? m.files.slice(0, 15).map((f) => `<div class="mono" title="${esc(f)}">${esc(f.split('/').slice(-2).join('/'))}</div>`).join('') : '<div class="empty">None yet</div>';
   const links = m?.links?.length ? m.links.slice().reverse().slice(0, 15).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</a>`).join('') : '<div class="empty">None yet</div>';
-  const html = `
+  const html = repoHTML(convo.repo) + `
     <div class="insp-sec"><h3>Now</h3><div style="font-size:14px">${esc(s.nowDoing || '—')}</div><div class="ts">${esc(STATE_LABEL[s.state])} · last activity ${esc(ago(s.lastAt))}</div></div>
     <div class="insp-sec"><h3>Checklist</h3>${todos}</div>
-    <div class="insp-sec"><h3>Pull requests</h3><div class="list">${prs}</div></div>
+    <div class="insp-sec"><h3>PRs from this session</h3><div class="list">${prs}</div></div>
     <div class="insp-sec"><h3>Files changed</h3><div class="list">${files}</div></div>
     <div class="insp-sec"><h3>Links</h3><div class="list">${links}</div></div>
     <div class="insp-sec"><h3>Session</h3><dl class="kv">
@@ -445,7 +526,54 @@ function renderInspector() {
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
       <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}</div>`;
-  if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
+  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); }
+}
+
+// ── Repo panel ────────────────────────────────────────────────────────────────
+const PNAMES = { github: 'GitHub', netlify: 'Netlify', supabase: 'Supabase', cloudflare: 'Cloudflare', vercel: 'Vercel', anthropic: 'Anthropic (Claude)', openai: 'OpenAI', railway: 'Railway', gcloud: 'Google Cloud' };
+const LIGHT = { none: 'ok', minor: 'warn', major: 'bad', critical: 'bad', maintenance: 'warn' };
+function svcHTML(x) {
+  const st = providers[x.id];
+  const cls = st ? (LIGHT[st.indicator] || 'unk') : 'unk';
+  const tip = `${x.name}${x.detail ? ': ' + x.detail : ''}\nFound from: ${x.evidence}${st ? `\nService status: ${st.description}` : ''}`;
+  return `<a class="svc" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" title="${esc(tip)}"><span class="light ${cls}"></span>${esc(x.name)}${x.detail && x.id !== 'github' ? ` <span class="muted">${esc(x.detail)}</span>` : ''}</a>`;
+}
+function repoHTML(r) {
+  if (!r) return `<div class="insp-sec repo"><h3>Repo</h3><div class="empty">No repo yet: this agent hasn't touched a project folder.</div></div>`;
+  const opts = [`<option value="">Auto: last touched${!r.pinned ? ` (${esc(r.name)})` : ''}</option>`]
+    .concat(r.candidates.map((c) => `<option value="${esc(c.dir)}" ${r.pinned && c.dir === r.dir ? 'selected' : ''}>Pin: ${esc(c.name)}</option>`)).join('');
+  const ab = [r.dirty ? `${r.dirty} uncommitted` : '', r.ahead ? `${r.ahead} to push` : '', r.behind ? `${r.behind} behind` : ''].filter(Boolean).join(' · ');
+  const card = r.card ? `<div class="sub-h">Project card</div><div class="cardline"><b>${esc(r.card.title)}</b>${r.card.state ? ` <span class="pill">${esc(r.card.state)}</span>` : ''}</div>
+    ${r.card.inbox.length ? r.card.inbox.map((i) => `<div class="todo"><span class="box"></span><span>${esc(i)}</span></div>`).join('') : ''}
+    ${r.card.log[0] ? `<div class="ts" title="${esc(r.card.log.join('\n'))}">Latest: ${esc(r.card.log[0])}</div>` : ''}` : '';
+  const ci = r.ci ? `<a class="ci ${esc(r.ci.conclusion || r.ci.status)}" href="${esc(r.ci.url)}" target="_blank" rel="noopener noreferrer">CI: ${esc(r.ci.name)} · ${esc(r.ci.conclusion || r.ci.status)} · ${esc(ago(r.ci.when))}</a>` : '';
+  const prs = (r.prs || []).map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">#${p.number} ${esc(p.title)}</a>`).join('');
+  const commits = r.commits.slice(0, 6).map((c) => `<div class="commit" title="${esc(c.subject)}"><span class="mono">${esc(c.hash)}</span> ${esc(c.subject)} <span class="ts">· ${esc(c.agent || c.author)} · ${esc(ago(c.when))}</span></div>`).join('');
+  const docs = r.docs.map((d) => `<a href="#" data-doc="${esc(d)}">${esc(d)}</a>`).join('');
+  return `<div class="insp-sec repo">
+    <h3>Repo <select class="pin" data-pin title="Which repo this conversation is about">${opts}</select></h3>
+    <div class="repo-name">⎇ ${esc(r.name)}${r.worktreeOf ? ` <span class="muted">worktree of ${esc(r.worktreeOf)}</span>` : ''}</div>
+    <div class="ts">${esc(r.branch || '')}${ab ? ' · ' + esc(ab) : ''}${r.slug ? ` · <a href="https://github.com/${esc(r.slug)}" target="_blank" rel="noopener noreferrer">${esc(r.slug)}</a>` : ''}</div>
+    ${r.services.length ? `<div class="sub-h">Services</div><div class="svcs">${r.services.map(svcHTML).join('')}</div>` : ''}
+    ${card}
+    ${prs || ci ? `<div class="sub-h">Open PRs</div><div class="list">${prs || '<div class="empty">None</div>'}</div>${ci}` : ''}
+    <div class="sub-h">Recent commits</div>${commits || '<div class="empty">None</div>'}
+    ${docs ? `<div class="sub-h">Docs</div><div class="list">${docs}</div>` : ''}
+  </div>`;
+}
+function bindRepo(el) {
+  const sel = el.querySelector('select[data-pin]');
+  if (sel) sel.onchange = async () => { try { await api(`api/session/${convo.id}/repo`, { dir: sel.value || null }); el.dataset.html = ''; loadConvo(); } catch (e) { alert(e.message); } };
+  for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(convo.repo.dir, a.dataset.doc); };
+}
+async function openDoc(dir, path) {
+  let d;
+  try { d = await api(`api/doc?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(path)}`); } catch (e) { alert('Could not open: ' + e.message); return; }
+  const m = document.createElement('div');
+  m.className = 'modal-backdrop';
+  m.innerHTML = `<div class="modal doc"><div class="modal-head"><h2>${esc(path)}</h2><button class="icon-btn" data-close>✕</button></div><div class="msg-assistant">${md(d.text)}</div></div>`;
+  m.addEventListener('click', (e) => { if (e.target === m || e.target.closest('[data-close]')) m.remove(); });
+  document.body.appendChild(m);
 }
 
 // ── Launcher ──────────────────────────────────────────────────────────────────
