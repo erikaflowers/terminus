@@ -186,6 +186,8 @@ async function loadConvo() {
     const fresh = d.events.filter((e) => e.n > c.seq);
     if (!c.loaded) { c.oldest = fresh.length ? fresh[0].n : d.seq + 1; c.first = d.first; }
     appendEvents(fresh, !c.loaded);
+    c.subagents = d.subagents || []; c.activity = d.activity || [];
+    markAgentTools(c);
     c.seq = Math.max(c.seq, d.seq);
     c.loaded = true;
     renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus();
@@ -276,6 +278,7 @@ function tableHTML() {
       const lk = Act.busy(s.id + ':answer'), ph = Act.phase(s.id + ':answer'), who = rowAnswer[s.id];
       actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button></div>`;
     } else if (s.state === 'working') latest = `<div class="now">⟳ ${esc(s.nowDoing || 'Working…')}</div>`;
+    if (running(s).length) latest += `<div class="row-missions">${running(s).map((x) => missionRow(s.id, x)).join('')}</div>`;
     else latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
     return `<tr class="${s.state}">
       <td class="c-light"><span class="dot ${s.state}"></span></td>
@@ -292,6 +295,7 @@ function tableHTML() {
     <div class="table-wrap"><table class="sessions"><thead><tr><th></th><th>Agent</th><th>Repo</th><th>Latest</th><th>When</th><th>Quick reply</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 function bindMap(focusId, caret) {
+  bindMissions($('center'));
   for (const b of document.querySelectorAll('.seg button[data-view]')) b.onclick = () => { mapView = b.dataset.view; localStorage.setItem('terminus.mapView', mapView); renderHome(); };
   const sel = document.querySelector('select[data-sort]');
   if (sel) sel.onchange = () => { mapSort = sel.value; localStorage.setItem('terminus.mapSort', mapSort); renderHome(); };
@@ -337,7 +341,7 @@ function card(s) {
     <div class="card-top">${avatar(s)}<span class="card-name">${esc(s.agent)}</span><span class="pill ${s.state}">${STATE_LABEL[s.state]}</span></div>
     ${s.title ? `<div class="card-title">${esc(s.title)}</div>` : ''}
     <div class="card-now">${esc(s.nowDoing || '—')}</div>
-    <div class="card-meta">${s.branch ? `<span class="chip">${esc(s.branch)}</span>` : ''}${prs}<span>${esc(ago(s.lastAt))}</span>${s.tmux ? `<span>tmux ${esc(s.tmux)}</span>` : ''}</div>
+    <div class="card-meta">${missionsChip(s)}${s.branch ? `<span class="chip">${esc(s.branch)}</span>` : ''}${prs}<span>${esc(ago(s.lastAt))}</span>${s.tmux ? `<span>tmux ${esc(s.tmux)}</span>` : ''}</div>
   </a>`;
 }
 
@@ -590,6 +594,7 @@ function renderInspector() {
   const links = m?.links?.length ? m.links.slice().reverse().slice(0, 15).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</a>`).join('') : '<div class="empty">None yet</div>';
   const html = repoHTML(convo.repo) + `
     <div class="insp-sec"><h3>Now</h3><div style="font-size:14px">${esc(s.nowDoing || '—')}</div><div class="ts">${esc(STATE_LABEL[s.state])} · last activity ${esc(ago(s.lastAt))}</div></div>
+    ${missionsHTML(convo)}
     <div class="insp-sec"><h3>Checklist</h3>${todos}</div>
     <div class="insp-sec"><h3>PRs from this session</h3><div class="list">${prs}</div></div>
     <div class="insp-sec"><h3>Files changed</h3><div class="list">${files}</div></div>
@@ -599,7 +604,14 @@ function renderInspector() {
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
       <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}</div>`;
-  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); }
+  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el); }
+}
+
+function missionsHTML(c) {
+  const list = (c?.subagents ?? []).filter((x) => x.running || x.stalled || Date.now() - Date.parse(x.lastAt) < 30 * 60e3).slice(0, 12);
+  if (!list.length) return '';
+  const n = list.filter((x) => x.running).length;
+  return `<div class="insp-sec"><h3>Agents on missions <span>${n ? n + ' out' : 'all back'}</span></h3><div class="missions">${list.map((x) => missionRow(c.id, x)).join('')}</div></div>`;
 }
 
 // ── Repo panel ────────────────────────────────────────────────────────────────
@@ -801,9 +813,10 @@ window.openLauncher = openLauncher;
 
 route();
 loadHost();
+startFeed();
 let lastHostPoll = 0;
 setInterval(() => {
-  const every = Act.settling() && view === 'map' ? 400 : 2000;
+  const every = Act.settling() && view === 'map' ? 400 : Feed.live ? 5000 : 2000;
   if (Date.now() - lastHostPoll >= every) { lastHostPoll = Date.now(); loadHost(); }
 }, 200);
 // Once a second normally; four times a second while an action waits to see its result.

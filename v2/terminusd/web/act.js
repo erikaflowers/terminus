@@ -49,11 +49,13 @@ function renderNet() {
   const el = document.getElementById('net'); if (!el) return;
   const st = netState();
   const ms = Net.rtt == null ? '…' : Net.rtt >= 1000 ? (Net.rtt / 1000).toFixed(1) + ' s' : Math.round(Net.rtt) + ' ms';
-  const label = { good: ms, fair: ms, slow: `slow · ${ms}`, stale: 'catching up…', down: 'offline' }[st];
+  const live = typeof Feed !== 'undefined' && Feed.live;
+  const label = { good: ms, fair: ms, slow: `slow · ${ms}`, stale: 'catching up…', down: 'offline' }[st] + (live && st !== 'down' ? ' · live' : '');
   const worst = Net.samples.length ? Math.max(...Net.samples) : 0;
   setHTML(el, `<span class="net-dot ${st}"></span>${label}`);
   el.title = `Round trip to the host: ${ms} average, ${Math.round(worst)} ms worst of the last ${Net.samples.length} checks.` +
-    (st === 'stale' ? ' No answer for a few seconds; what you see may be out of date.' : '');
+    (st === 'stale' ? ' No answer for a few seconds; what you see may be out of date.' : '') +
+    (live ? ' Live: Claude Code tells Terminus the moment something happens.' : ' Not live: updates come every few seconds.');
   document.documentElement.dataset.net = st;
 }
 setInterval(renderNet, 1000);

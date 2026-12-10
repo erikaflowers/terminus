@@ -95,8 +95,11 @@ export class Transcript {
   seq = 0;
   meta: Meta = { prs: [], files: [], links: [], touched: {} };
 
-  constructor(path: string) {
+  sidechain: boolean;           // subagent transcripts are all sidechain lines; read them
+
+  constructor(path: string, opts: { sidechain?: boolean } = {}) {
     this.path = path;
+    this.sidechain = !!opts.sidechain;
   }
 
   /** Read whatever was appended since last time. Returns true if anything new arrived. */
@@ -144,7 +147,7 @@ export class Transcript {
       default:
         return;
     }
-    if (d.isSidechain) return;
+    if (d.isSidechain && !this.sidechain) return;
     if (d.gitBranch) m.branch = d.gitBranch;
     if (t) m.lastAt = t;
     const msg = d.message ?? {};

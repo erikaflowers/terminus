@@ -43,6 +43,8 @@ import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
 import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
+import { ingest, eventsOf, facts, forget, subscribe, broadcast, feedStats } from './events.ts';
+import { subagentsOf, subagentEvents } from './subagents.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -52,6 +54,13 @@ const HOST = (process.env.TERMINUS_HOST_NAME ?? hostname()).split('.')[0];
 let sessions: ClaudeSession[] = [];
 let otherPanes: Pane[] = [];
 let scannedAt = '';
+let lastSig = '';
+let scanSoon: ReturnType<typeof setTimeout> | null = null;
+/** A hook said something happened: look now (coalesced), then tell the apps. */
+function rescanSoon(note: unknown) {
+  if (scanSoon) clearTimeout(scanSoon);
+  scanSoon = setTimeout(() => { scanSoon = null; scan(); broadcast('hook', note); }, 60);
+}
 const transcripts = new Map<string, Transcript>();
 
 function transcriptFor(s: ClaudeSession): Transcript | undefined {
@@ -70,7 +79,11 @@ function scan() {
     otherPanes = panes.filter((p) => !claudePanes.has(p.paneId));
     for (const s of sessions) transcriptFor(s);
     for (const id of transcripts.keys()) if (!sessions.some((s) => s.id === id)) transcripts.delete(id);
+    forget(new Set(sessions.map((s) => s.id)));
     scannedAt = new Date().toISOString();
+    // Tell open apps when anything visible changed, hooks or not.
+    const sig = sessions.map((s) => `${s.id}:${state(s)}:${transcripts.get(s.id)?.seq ?? 0}`).join('|');
+    if (sig !== lastSig) { lastSig = sig; broadcast('state', { at: scannedAt }); }
   } catch (e) {
     console.error('scan failed', e);
   }
@@ -93,6 +106,9 @@ function summary(s: ClaudeSession) {
     prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
     repo: base(repoChoice(s).dir),
     ctx: readStatus(s.id)?.ctx?.pct,
+    subagents: subagentsOf(s.transcript).map(({ result, ...x }) => x),
+    notice: facts.get(s.id)?.notice,
+    bg: facts.get(s.id)?.bg?.list,
   };
 }
 
@@ -171,8 +187,19 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       events: t ? t.since(since) : [],
       seq: t?.seq ?? 0,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs } : null,
+      subagents: subagentsOf(s.transcript, true).slice(0, 40),
+      activity: eventsOf(s.id).slice(-30),
     });
   }
+
+  const sa = path.match(/^\/api\/session\/([0-9a-f-]{36})\/subagent\/([a-z0-9]+)$/);
+  if (sa) {
+    const s = sessions.find((x) => x.id === sa[1]);
+    const ev = s ? subagentEvents(s.transcript, sa[2]) : null;
+    if (!ev) return json(res, { error: 'no such subagent' }, 404);
+    return json(res, { events: ev });
+  }
+  if (path === '/api/events') return subscribe(req, res);
 
   const sub = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(screen|commands|files|models)$/);
   if (sub) {
@@ -247,6 +274,12 @@ function handle(req: IncomingMessage, res: ServerResponse) {
         decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt });
       } else if (st0 === 'working') {
         inflight.push({ ...base0, since: m?.lastUserAt });
+        continue;
+      }
+      // Idle, but with subagents still out on missions: it's in flight too (and may also be waiting on her).
+      if (st0 !== 'working' && base0.subagents.some((x: any) => x.running)) inflight.push({ ...base0, since: base0.subagents.find((x: any) => x.running)?.startedAt, idleWithAgents: true });
+      if (st0 === 'waiting') {
+        /* handled above */
       } else if (m?.lastKind === 'assistant' || m?.lastKind === 'compact') {
         const age = now - Date.parse(m.lastAt ?? '0');
         const item = { ...base0, kind: asksSomething(m.lastTail) ? 'ask' : 'done', since: m.lastAt };
@@ -263,7 +296,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     });
   }
 
-  if (path === '/api/health') return json(res, { ok: true, scannedAt, sessions: sessions.length });
+  if (path === '/api/health') return json(res, { ok: true, scannedAt, sessions: sessions.length, feed: feedStats });
   send(res, 404, '{"error":"not found"}');
 }
 
@@ -282,6 +315,15 @@ function readBody(req: IncomingMessage, limit = 64 * 1024): Promise<any> {
 }
 
 async function handlePost(req: IncomingMessage, res: ServerResponse, path: string, who: string) {
+  // Claude Code hooks on this machine (scripts/terminus-hook.sh). Local only; nothing is logged but the event name.
+  if (path === '/api/hook') {
+    let d: any;
+    try { d = await readBody(req, 4 << 20); } catch { return json(res, { ok: false }, 400); }
+    if (who !== 'local' || req.headers['x-terminus-hook'] !== '1') return json(res, { error: 'local hooks only' }, 403);
+    const ev = ingest(d);
+    if (ev) rescanSoon({ sid: ev.sid, event: ev.event, type: ev.type });
+    return json(res, { ok: !!ev });
+  }
   let body: any;
   try { body = await readBody(req); } catch (e: any) { return json(res, { error: e.message }, 400); }
   if (req.headers['x-terminus'] !== '1' || !String(req.headers['content-type'] ?? '').startsWith('application/json')) {

@@ -38,7 +38,7 @@ async function loadFactory() {
 }
 setInterval(() => {
   if (view !== 'factory' || document.hidden) return;
-  const every = Act.settling() ? 400 : 2000;
+  const every = Act.settling() ? 400 : Feed.live ? 5000 : 2000;
   if (Date.now() - fxLastPoll >= every) { fxLastPoll = Date.now(); loadFactory(); }
 }, 200);
 
@@ -90,7 +90,7 @@ function renderDials() {
   const pct = (x) => (x ? `${x.pct}%` : '—');
   setHTML($('fx-dials'),
     dial(q.length, 'waiting on you', oldest ? `oldest ${waited(new Date(Date.now() - oldest * 60000).toISOString())}` : 'all clear', q.length ? 'hot' : 'ok') +
-    dial(fx.inflight.length, 'in flight', fx.inflight.length ? fx.inflight.map((s) => s.agent).join(', ') : 'nobody working') +
+    dial(fx.inflight.length, 'in flight', (() => { const n = fx.inflight.reduce((k, s) => k + running(s).length, 0); return (n ? `+${n} on missions · ` : '') + (fx.inflight.length ? fx.inflight.map((s) => s.agent).join(', ') : 'nobody working'); })()) +
     dial(fx.prs.length, 'open PRs', fx.prsError || `${fx.prs.filter((p) => !freshPR(p)).length} older than 2 weeks` + (failing ? ` · ${failing} failing` : ''), failing ? 'warn' : '') +
     dial(fx.asks.length, 'crew asks', `on ${new Set(fx.asks.map((a) => a.card)).size} cards`) +
     dial('$' + (fx.dials.spend ?? 0).toFixed(2), 'live sessions', 'spend so far') +
@@ -147,7 +147,7 @@ function itemHTML(x) {
       <div class="fx-title">${esc(x.title)}</div><div class="fx-chips">${chips}</div>
       <div class="fx-acts">${go}<a class="btn sm ghost" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Review on GitHub ↗</a>${o ? `<a class="btn sm ghost" href="#s=${o.id}">Ask ${esc(o.agent)}</a>` : ''}${later}</div>`;
   }
-  const head = (what) => `<div class="fx-head">${avatar(x)}<b>${esc(x.agent)}</b>${x.repo ? `<span class="repo-chip">⎇ ${esc(x.repo)}</span>` : ''}<span class="fx-kind ${x.kind}">${what}</span><span class="fx-wait" title="since ${esc(new Date(x.since).toLocaleString())}">${x.kind === 'done' ? '' : 'waiting '}${waited(x.since)}</span></div>`;
+  const head = (what) => `<div class="fx-head">${avatar(x)}<b>${esc(x.agent)}</b>${x.repo ? `<span class="repo-chip">⎇ ${esc(x.repo)}</span>` : ''}<span class="fx-kind ${x.kind}">${what}</span>${missionsChip(x)}<span class="fx-wait" title="since ${esc(new Date(x.since).toLocaleString())}">${x.kind === 'done' ? '' : 'waiting '}${waited(x.since)}</span></div>`;
   if (x.kind === 'prompt') {
     // Only the dialog itself: what's below the last rule (the agent's earlier words are above it).
     const lines = x.prompt || [];
@@ -252,8 +252,9 @@ function flashFx(el, msg, ok) {
 }
 
 function renderSide() {
-  const flight = fx.inflight.map((s) => `<a class="fx-row" href="#s=${s.id}" style="--c:${color(s.agentKey)}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}</b>${s.repo ? ` <span class="ts">⎇ ${esc(s.repo)}</span>` : ''}<span class="sub">${esc(s.todos?.now || s.nowDoing || 'Working…')}</span>${s.todos ? `<span class="fx-bar"><i style="width:${Math.round((100 * s.todos.done) / s.todos.total)}%"></i></span>` : ''}</span><span class="ts">${s.todos ? `${s.todos.done}/${s.todos.total} · ` : ''}${s.since ? waited(s.since) : ''}</span></a>`).join('');
-  setHTML($('fx-flight'), flight || '<div class="empty">Nobody\'s working right now.</div>');
+  const flight = fx.inflight.map((s) => `<div class="fx-flight"><a class="fx-row" href="#s=${s.id}" style="--c:${color(s.agentKey)}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}</b>${s.repo ? ` <span class="ts">⎇ ${esc(s.repo)}</span>` : ''}<span class="sub">${s.idleWithAgents ? 'Waiting for its agents to report back' : esc(s.todos?.now || s.nowDoing || 'Working…')}</span>${s.todos ? `<span class="fx-bar"><i style="width:${Math.round((100 * s.todos.done) / s.todos.total)}%"></i></span>` : ''}</span><span class="ts">${s.todos ? `${s.todos.done}/${s.todos.total} · ` : ''}${s.since ? waited(s.since) : ''}</span></a>
+    ${(s.subagents ?? []).filter((x) => x.running || x.stalled).map((x) => missionRow(s.id, x)).join('')}</div>`).join('');
+  if (setHTML($('fx-flight'), flight || '<div class="empty">Nobody\'s working right now.</div>')) bindMissions($('fx-flight'));
   const byCard = {};
   for (const a of fx.asks) (byCard[a.card] ??= { title: a.title, list: [] }).list.push(a);
   const asks = Object.entries(byCard).map(([c, v]) => `<div class="fx-ask"><a href="${BOARD_URL}" target="_blank" rel="noopener noreferrer" class="fx-ask-card" title="Open the Projects board">${esc(v.title)}</a>${v.list.map((a) => `<div class="fx-ask-i">${esc(a.text)} <span class="ts">${esc(a.by || '')}${a.date ? ' · ' + esc(a.date) : ''}</span></div>`).join('')}</div>`).join('');
@@ -263,4 +264,107 @@ function renderSide() {
   setHTML($('fx-quiet'), quiet || '<div class="empty">None.</div>');
   const old = fx.prs.filter((p) => !freshPR(p)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   setHTML($('fx-oldprs'), old.length ? `<details class="fx-old"><summary>${old.length} PRs: close, merge or revive</summary>${old.map((p) => `<a class="fx-old-i" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.repo)} #${p.number}</b> ${esc(p.title)} <span class="ts">${waited(p.updatedAt)}${p.mergeable === 'CONFLICTING' ? ' · conflicts' : ''}</span></a>`).join('')}</details>` : '<div class="empty">None.</div>');
+}
+
+// ── Agents on missions (subagents) ───────────────────────────────────────────
+// Every session carries `subagents` (running ones, plus ones back in the last half hour). Shown on the
+// Factory, the host map, the conversation (a live badge on the Agent step) and the inspector. Clicking
+// one opens the mission view: its steps as they happen and, once it's back, what it reported.
+const MODEL_SHORT = (m) => String(m || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+).*$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase());
+const running = (s) => (s?.subagents ?? []).filter((x) => x.running);
+function missionsChip(s) {
+  const n = running(s).length;
+  return n ? `<span class="mission-chip" title="${esc(running(s).map((x) => x.desc).join('\n'))}">⑂ ${n} on mission${n > 1 ? 's' : ''}</span>` : '';
+}
+function missionRow(sid, x) {
+  const mins = x.startedAt ? waited(x.startedAt) : '';
+  return `<button class="mission ${x.running ? 'run' : x.stalled ? 'stall' : 'back'}" data-mission="${esc(sid)}:${esc(x.id)}">
+    <span class="m-dot"></span><span class="m-t"><b>${esc(x.desc)}</b><span class="sub">${x.running ? esc(x.now || 'Starting…') : x.stalled ? 'No activity for a while' : 'Back with a report'}</span></span>
+    <span class="ts">${x.steps} steps${mins ? ' · ' + mins : ''}</span></button>`;
+}
+function bindMissions(root) {
+  for (const b of root.querySelectorAll('[data-mission]')) b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const [sid, aid] = b.dataset.mission.split(':'); openMission(sid, aid); };
+}
+
+let mission = null; // { sid, aid, timer }
+async function openMission(sid, aid) {
+  closeMission();
+  const el = document.createElement('div');
+  el.className = 'mission-view'; el.id = 'mission-view';
+  el.innerHTML = `<div class="mv-head"><div class="mv-title">Loading…</div><button class="icon-btn" id="mv-close" aria-label="Close">✕</button></div><div class="mv-body" id="mv-body"></div>`;
+  document.body.appendChild(el);
+  $('mv-close').onclick = closeMission;
+  mission = { sid, aid };
+  const tick = async () => {
+    if (!mission || mission.aid !== aid) return;
+    try {
+      const [ev, ss] = await Promise.all([api(`api/session/${sid}/subagent/${aid}`), findSub(sid, aid)]);
+      if (!mission || mission.aid !== aid) return;
+      renderMission(ev.events, ss, sid);
+      mission.timer = setTimeout(tick, ss?.running ? 1500 : 6000);
+    } catch (e) { $('mv-body') && setHTML($('mv-body'), `<p class="empty">Can't read this mission: ${esc(e.message)}</p>`); }
+  };
+  tick();
+}
+async function findSub(sid, aid) {
+  const s = (fx?.inflight ?? []).concat(fx?.decisions ?? []).find((x) => x.id === sid) || host?.sessions.find((x) => x.id === sid);
+  let x = s?.subagents?.find((y) => y.id === aid);
+  if (!x && convo?.id === sid) x = convo.subagents?.find((y) => y.id === aid);
+  if (!x) { try { const d = await api(`api/session/${sid}`); x = d.subagents?.find((y) => y.id === aid); } catch {} }
+  return x;
+}
+function renderMission(events, x, sid) {
+  const head = document.querySelector('#mission-view .mv-title');
+  const s = host?.sessions.find((y) => y.id === sid);
+  if (head) setHTML(head, `<b>${esc(x?.desc || 'Mission')}</b><span class="sub">${s ? esc(s.agent) + '’s ' : ''}${esc(x?.type || 'agent')}${x?.model ? ' · ' + esc(MODEL_SHORT(x.model)) : ''}${x?.background ? ' · background' : ''} · ${x?.running ? '<span class="m-live">on mission</span>' : 'back'} · ${Math.max(x?.steps ?? 0, events.filter((e) => e.kind === 'tool').length)} steps</span>`);
+  const brief = events.find((e) => e.kind === 'user');
+  const steps = events.filter((e) => e.kind === 'tool').slice(-60);
+  const said = events.filter((e) => e.kind === 'assistant');
+  const report = !x?.running && said.length ? said[said.length - 1].text : '';
+  const html = (brief ? `<details class="mv-brief"><summary>The brief</summary><div class="msg-assistant">${md(brief.text)}</div></details>` : '') +
+    `<div class="mv-steps">${steps.map((e, i) => `<div class="mv-step${x?.running && i === steps.length - 1 ? ' now' : ''}"><span class="tname">${esc(e.name.startsWith('mcp__') ? e.name.split('__')[1] : e.name)}</span><span>${esc(e.title)}</span></div>`).join('') || '<p class="empty">No steps yet.</p>'}</div>` +
+    (report ? `<h3 class="mv-h">Report</h3><div class="msg-assistant mv-report">${md(report)}</div>` : x?.running && said.length ? `<h3 class="mv-h">Latest note</h3><div class="msg-assistant">${md(said[said.length - 1].text.slice(0, 1200))}</div>` : '');
+  const body = $('mv-body');
+  const atEnd = body && body.scrollHeight - body.scrollTop - body.clientHeight < 40;
+  if (setHTML(body, html) && atEnd && x?.running) body.scrollTop = body.scrollHeight;
+}
+function closeMission() { if (mission?.timer) clearTimeout(mission.timer); mission = null; document.getElementById('mission-view')?.remove(); }
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.getElementById('mission-view')) { e.stopPropagation(); closeMission(); } }, true);
+
+/** In a conversation: put a live badge on each Agent step whose subagent we know. */
+function markAgentTools(c) {
+  for (const x of c.subagents ?? []) {
+    if (!x.toolUseId) continue;
+    const det = document.querySelector(`#chat details.tool[data-id="${CSS.escape(x.toolUseId)}"]`);
+    if (!det) continue;
+    let b = det.querySelector('.tmission');
+    if (!b) { b = document.createElement('button'); b.className = 'tmission'; det.querySelector('summary').appendChild(b); b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); openMission(c.id, x.id); }; }
+    const txt = x.running ? `on mission · ${x.steps} steps` : x.stalled ? 'quiet' : `back · ${x.steps} steps`;
+    if (b.textContent !== txt) b.textContent = txt;
+    b.classList.toggle('run', x.running);
+  }
+}
+
+// ── Live feed (Server-Sent Events from terminusd) ────────────────────────────
+// Hooks in Claude Code tell terminusd the moment something happens; it tells us. Polls keep running
+// as the safety net, slower while the feed is live.
+const Feed = { live: false, es: null, last: 0, t: null };
+function startFeed() {
+  if (!window.EventSource || Feed.es) return;
+  const es = new EventSource(BASE + 'api/events');
+  Feed.es = es;
+  es.onopen = () => { Feed.live = true; renderNet(); };
+  es.onerror = () => { Feed.live = false; renderNet(); };
+  const kick = (e) => {
+    let d = {}; try { d = JSON.parse(e.data); } catch {}
+    clearTimeout(Feed.t);
+    Feed.t = setTimeout(() => {
+      Feed.last = Date.now();
+      if (view === 'factory') { fxLastPoll = Date.now(); loadFactory(); }
+      lastHostPoll = Date.now(); loadHost();
+      if (current && (!d.sid || d.sid === current)) { lastConvoPoll = Date.now(); loadConvo(); }
+    }, 80);
+  };
+  es.addEventListener('hook', kick);
+  es.addEventListener('state', kick);
 }

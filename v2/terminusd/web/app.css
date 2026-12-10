@@ -517,3 +517,37 @@ html[data-net="stale"] .composer-hint::before { content: 'Catching up with the h
 .fx-said { overflow-wrap: anywhere; }
 .fx-said pre { white-space: pre-wrap; }
 @media (max-width: 1100px) { .fx-cols { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Agents on missions ─────────────────────────────────────────────────── */
+.mission-chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: #E6EEF6; color: #2E5E8C; white-space: nowrap; }
+.mission { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; padding: 5px 8px 5px 10px; margin-top: 4px; border-radius: 8px; background: var(--bg-card); border: 1px dashed var(--border); font-size: 12.5px; color: inherit; cursor: pointer; }
+.mission:hover { background: var(--bg-secondary); }
+.fx-flight .mission { margin-left: 22px; width: calc(100% - 22px); }
+.mission .m-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); flex: none; }
+.mission.run .m-dot { background: #3A7CA5; animation: breathe 1.6s ease-in-out infinite; }
+.mission.back .m-dot { background: var(--success); }
+.mission.stall .m-dot { background: #c9a24a; }
+.mission .m-t { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mission .m-t b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mission .m-t .sub { color: var(--text-muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mission .ts { white-space: nowrap; }
+.row-missions { margin-top: 4px; max-width: 520px; }
+.missions { display: flex; flex-direction: column; }
+@keyframes breathe { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.8); } }
+.tmission { margin-left: 8px; font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--bg-secondary); color: var(--text-secondary); white-space: nowrap; flex: none; }
+.tmission.run { background: #E6EEF6; color: #2E5E8C; }
+.mission-view { position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 100vw); background: var(--bg-card); border-left: 1px solid var(--border); box-shadow: -10px 0 34px rgba(0,0,0,.16); z-index: 40; display: flex; flex-direction: column; }
+.mv-head { display: flex; align-items: flex-start; gap: 10px; padding: 14px 16px; border-bottom: 1px solid var(--border); }
+.mv-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.mv-title .sub { font-size: 12px; color: var(--text-muted); }
+.m-live { color: #2E5E8C; font-weight: 600; }
+.mv-body { flex: 1; overflow: auto; padding: 12px 16px 30px; }
+.mv-brief { font-size: 13px; margin-bottom: 10px; }
+.mv-brief summary { cursor: pointer; color: var(--text-secondary); }
+.mv-brief .msg-assistant { max-height: 300px; overflow: auto; font-size: 13px; padding: 8px; background: var(--bg-primary); border-radius: 8px; margin-top: 6px; }
+.mv-steps { display: flex; flex-direction: column; gap: 3px; }
+.mv-step { display: flex; gap: 8px; align-items: baseline; font-size: 12.5px; line-height: 1.35; padding: 3px 0; border-bottom: 1px solid var(--border-light, #eee); }
+.mv-step .tname { font-family: var(--font-mono); font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--bg-secondary); color: var(--text-muted); flex: none; }
+.mv-step.now { color: #2E5E8C; font-weight: 600; }
+.mv-h { font-size: 11.5px; text-transform: uppercase; letter-spacing: .7px; color: var(--text-muted); margin: 16px 0 6px; }
+.mv-report { font-size: 14px; }
