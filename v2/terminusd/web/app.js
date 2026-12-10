@@ -105,21 +105,27 @@ function newConvo(id) {
   return { id, seq: 0, first: 0, oldest: 0, results: new Map(), pending: [], lastDay: '', toolsEl: null, session: null, meta: null, prompt: null, loaded: false };
 }
 
+let view = 'map';            // map | projects | project | convo
+let projRoute = null;        // { name, path }
 function route() {
   const m = location.hash.match(/^#s=([0-9a-f-]{36})/);
   const next = m ? m[1] : null;
+  const pm = location.hash.match(/^#p=([^&]+)(?:&path=(.*))?$/);
+  view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : 'map';
+  projRoute = pm ? { name: decodeURIComponent(pm[1]), path: decodeURIComponent(pm[2] || '') } : null;
   if (current && convo && $('msg')) drafts[current] = $('msg').value;
   current = next;
   $('shell').classList.toggle('at-home', !current);
   $('shell').classList.remove('show-inspector');
   convo = current ? newConvo(current) : null;
-  if (current) buildConvoShell(); else renderHome();
+  if (current) buildConvoShell(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else renderHome();
   renderNav();
   renderInspector();
   if (current) loadConvo();
 }
 window.addEventListener('hashchange', route);
 $('go-home').onclick = () => { location.hash = ''; };
+$('go-projects').onclick = () => { location.hash = 'projects'; };
 $('new-session').onclick = () => openLauncher();
 
 async function api(path, body) {
@@ -136,7 +142,7 @@ async function loadHost() {
     providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
     renderNav();
-    if (!current) { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
+    if (view === 'map') { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
   } catch (e) { $('host').textContent = 'host unreachable'; }
 }
 
@@ -172,7 +178,8 @@ function groups() {
 }
 
 function renderNav() {
-  $('go-home').classList.toggle('active', !current);
+  $('go-home').classList.toggle('active', view === 'map');
+  $('go-projects').classList.toggle('active', view === 'projects' || view === 'project');
   if (!host) return;
   const waiting = host.sessions.filter((s) => s.state === 'waiting');
   let h = '';
@@ -500,6 +507,7 @@ function renderTop() {
 
 function renderInspector() {
   const el = $('inspector');
+  if (view === 'projects' || view === 'project') return; // those views draw their own
   if (!current) {
     const n = host?.sessions.length ?? 0;
     const working = host?.sessions.filter((s) => s.state === 'working').length ?? 0;
@@ -576,8 +584,86 @@ async function openDoc(dir, path) {
   document.body.appendChild(m);
 }
 
+// ── Projects (project-first) ──────────────────────────────────────────────────
+let projects = null;
+let projSort = localStorage.getItem('terminus.projSort') || 'recent';
+let projFilter = '';
+async function renderProjects(fresh) {
+  $('topnav').innerHTML = `<div class="who"><h1>Projects</h1><div class="sub">${esc(projects?.root || '~/claude projects')} · ${projects ? projects.projects.length + ' folders' : 'loading…'}</div></div>
+    <button class="btn ghost" id="proj-refresh">Refresh</button>`;
+  $('proj-refresh').onclick = () => renderProjects(true);
+  if (!projects || fresh) {
+    $('center').innerHTML = '<div class="map"><p class="empty">Reading git status for every project…</p></div>';
+    try { projects = await api('api/projects' + (fresh ? '?fresh=1' : '')); providers = projects.providers || providers; } catch (e) { $('center').innerHTML = `<div class="map"><p class="empty">Couldn't list projects: ${esc(e.message)}</p></div>`; return; }
+    if (view !== 'projects') return;
+    $('topnav').querySelector('.sub').textContent = `${projects.root} · ${projects.projects.length} folders`;
+  }
+  const t = (p) => (p.lastCommit ? Date.parse(p.lastCommit.when) : p.mtime || 0);
+  let list = projects.projects.filter((p) => !projFilter || p.name.toLowerCase().includes(projFilter.toLowerCase()));
+  if (projSort === 'name') list.sort((a, b) => a.name.localeCompare(b.name));
+  else if (projSort === 'changes') list.sort((a, b) => b.changed + (b.ahead || 0) - (a.changed + (a.ahead || 0)) || t(b) - t(a));
+  else if (projSort === 'agents') list.sort((a, b) => b.agents.length - a.agents.length || t(b) - t(a));
+  else list.sort((a, b) => t(b) - t(a));
+  const status = (p) => !p.git ? '<span class="st muted">not git</span>'
+    : [p.changed ? `<span class="st warn">${p.changed} changed</span>` : '<span class="st ok">clean</span>', p.ahead ? `<span class="st">↑${p.ahead}</span>` : '', p.behind ? `<span class="st">↓${p.behind}</span>` : ''].join(' ');
+  const rows = list.map((p) => `<tr data-p="${esc(p.name)}">
+    <td class="c-pname"><a href="#p=${encodeURIComponent(p.name)}"><b>${esc(p.name)}</b></a>${p.worktreeOf ? `<div class="ts">worktree of ${esc(p.worktreeOf)}</div>` : ''}</td>
+    <td>${p.branch ? `<span class="chip">${esc(p.branch)}</span>` : ''}</td>
+    <td class="nowrap">${status(p)}</td>
+    <td class="c-last">${p.lastCommit ? `<span class="ts">${esc(ago(p.lastCommit.when))}</span> ${esc(p.lastCommit.subject)}` : '<span class="muted">—</span>'}</td>
+    <td class="c-svcs">${p.services.filter((x) => x.id !== 'github').map((x) => `<span class="svc-mini" title="${esc(x.name)}"><span class="light ${LIGHT[providers[x.id]?.indicator] || 'unk'}"></span>${esc(x.name.replace(' API', ''))}</span>`).join('')}</td>
+    <td class="c-agents">${p.agents.map((a) => `<a href="#s=${a.id}" title="${esc(a.agent)}">${avatar(a)}</a>`).join('')}</td>
+  </tr>`).join('');
+  $('center').innerHTML = `<div class="map">
+    <div class="table-bar proj-bar"><input id="proj-q" placeholder="Filter projects…" value="${esc(projFilter)}" autocomplete="off">
+      <label class="muted">Sort <select id="proj-sort">${Object.entries({ recent: 'Latest commit', changes: 'Changes first', agents: 'Agents working', name: 'Name' }).map(([k, v]) => `<option value="${k}" ${k === projSort ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
+    <div class="table-wrap"><table class="sessions projects"><thead><tr><th>Project</th><th>Branch</th><th>Status</th><th>Latest commit</th><th>Services</th><th>Agents</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+  const q = $('proj-q');
+  q.oninput = () => { projFilter = q.value; const pos = q.selectionStart; renderProjects(); const n = $('proj-q'); n.focus(); n.setSelectionRange(pos, pos); };
+  $('proj-sort').onchange = (e) => { projSort = e.target.value; localStorage.setItem('terminus.projSort', projSort); renderProjects(); };
+  for (const tr of document.querySelectorAll('tr[data-p]')) tr.onclick = (e) => { if (!e.target.closest('a')) location.hash = 'p=' + encodeURIComponent(tr.dataset.p); };
+  $('inspector').innerHTML = `<div class="insp-sec"><h3>Project-first</h3><div class="soon">Every folder in ${esc(projects.root)}, with its git status. Open one to browse its files, see who's working in it, or start an agent there.</div></div>
+    <div class="insp-sec"><h3>At a glance</h3><dl class="kv"><dt>Folders</dt><dd>${projects.projects.length}</dd><dt>Changed</dt><dd>${projects.projects.filter((p) => p.changed).length} with uncommitted work</dd><dt>To push</dt><dd>${projects.projects.filter((p) => p.ahead).length} ahead of GitHub</dd><dt>Active</dt><dd>${projects.projects.filter((p) => p.agents.length).length} with an agent in them</dd></dl></div>`;
+  $('inspector').dataset.html = '';
+}
+
+async function renderProject() {
+  const { name, path } = projRoute;
+  const dir = `${projects?.root || '~/claude projects'}/${name}`;
+  let d;
+  try { d = await api(`api/project?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(path)}`); }
+  catch (e) { $('center').innerHTML = `<div class="map"><p class="empty">Can't open ${esc(name)}: ${esc(e.message)}</p></div>`; return; }
+  if (view !== 'project' || projRoute.name !== name || projRoute.path !== path) return;
+  providers = d.providers || providers;
+  const r = d.repo;
+  $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash='projects'" aria-label="Back">‹</button>
+    <div class="who"><h1>⎇ ${esc(name)}</h1><div class="sub">${esc(d.dir.replace(/^\/Users\/[^/]+/, '~'))}${r?.branch ? ' · ' + esc(r.branch) : ''}</div></div>
+    ${r?.slug ? `<a class="btn ghost" href="https://github.com/${esc(r.slug)}" target="_blank" rel="noopener noreferrer">GitHub</a>` : ''}
+    <button class="btn" id="start-here">＋ Agent here</button>`;
+  $('start-here').onclick = () => openLauncher({ repoDir: d.dir, repoName: name });
+  const crumbs = [`<a href="#p=${encodeURIComponent(name)}">${esc(name)}</a>`].concat(path.split('/').filter(Boolean).map((seg, i, a) => `<a href="#p=${encodeURIComponent(name)}&path=${encodeURIComponent(a.slice(0, i + 1).join('/'))}">${esc(seg)}</a>`)).join(' / ');
+  const up = path ? `<a class="entry" href="#p=${encodeURIComponent(name)}&path=${encodeURIComponent(path.split('/').slice(0, -1).join('/'))}"><span class="ico">↩</span><span>..</span></a>` : '';
+  const entries = d.browse.entries.map((e) => {
+    const rel = (path ? path + '/' : '') + e.name;
+    const st = e.status ? `<span class="fst ${e.status === '??' ? 'new' : e.status === '•' ? 'inner' : 'mod'}" title="${esc(e.status === '??' ? 'untracked' : e.status === '•' ? 'changes inside' : 'git: ' + e.status)}">${esc(e.status === '??' ? 'new' : e.status)}</span>` : '';
+    const meta = `<span class="ts">${e.size != null ? esc(e.size > 1048576 ? (e.size / 1048576).toFixed(1) + ' MB' : e.size > 1024 ? Math.round(e.size / 1024) + ' KB' : e.size + ' B') : ''} ${e.mtime ? esc(ago(new Date(e.mtime).toISOString())) : ''}</span>`;
+    if (e.dir) return `<a class="entry dir" href="#p=${encodeURIComponent(name)}&path=${encodeURIComponent(rel)}"><span class="ico">📁</span><span class="nm">${esc(e.name)}</span>${st}${meta}</a>`;
+    if (e.md) return `<a class="entry md" href="#" data-doc="${esc(rel)}"><span class="ico">📄</span><span class="nm">${esc(e.name)}</span>${st}${meta}</a>`;
+    return `<div class="entry"><span class="ico">·</span><span class="nm">${esc(e.name)}</span>${st}${meta}</div>`;
+  }).join('');
+  const agents = d.sessions.length ? d.sessions.map(card).join('') : `<div class="empty">No agent is working in ${esc(name)} right now.</div>`;
+  $('center').innerHTML = `<div class="map">
+    <h2>Agents in this project</h2><div class="cards">${agents}</div>
+    <h2>Files</h2><div class="crumbs">${crumbs}</div>
+    <div class="files">${up}${entries || '<div class="empty">Empty folder.</div>'}</div>
+    <p class="ts" style="margin-top:8px">Markdown files open here. Other files are listed by name only.</p></div>`;
+  for (const a of document.querySelectorAll('.files a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); };
+  if (r) { const el = $('inspector'); el.innerHTML = repoHTML({ ...r, candidates: [], pinned: false }).replace(/<select[\s\S]*?<\/select>/, ''); el.dataset.html = ''; for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); }; }
+  else $('inspector').innerHTML = `<div class="insp-sec"><h3>Not a git repo</h3><div class="soon">${esc(name)} isn't under git, so there's no branch, history or GitHub link.</div></div>`;
+}
+
 // ── Launcher ──────────────────────────────────────────────────────────────────
-async function openLauncher() {
+async function openLauncher(opts = {}) {
   let agents = [];
   try { agents = (await api('api/agents')).agents; } catch (e) { alert('Could not list agents: ' + e.message); return; }
   const dlg = document.createElement('div');
@@ -585,7 +671,9 @@ async function openLauncher() {
   dlg.innerHTML = `<div class="modal" role="dialog" aria-label="New session">
     <div class="modal-head"><h2>New session</h2><button class="icon-btn" data-close aria-label="Close">✕</button></div>
     <div class="agent-grid">${agents.map((a) => `<button class="agent-pick" data-key="${esc(a.key)}" style="--c:${color(a.key)}"><span class="avatar" style="background:${color(a.key)}">${initial(a.name)}</span><span>${esc(a.name)}</span>${a.running ? '<span class="run">running</span>' : ''}</button>`).join('')}</div>
-    <label class="field">Project <span class="muted">(optional: starts a second copy, e.g. "newsite" makes lee-newsite)</span><input id="proj" placeholder="leave empty for the agent's main session" autocomplete="off" autocapitalize="none"></label>
+    ${opts.repoDir ? `<div class="field">Repo <span class="muted">${esc(opts.repoDir.replace(/^\/Users\/[^/]+/, '~'))}</span></div>` : ''}
+    <label class="field">Project <span class="muted">(optional: starts a second copy, e.g. "newsite" makes lee-newsite)</span><input id="proj" placeholder="leave empty for the agent's main session" autocomplete="off" autocapitalize="none" value="${esc(opts.repoName ? opts.repoName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) : '')}"></label>
+    ${opts.repoDir ? `<label class="field" style="margin-top:12px">First message <span class="muted">(sent once Claude Code is up; clear it to send nothing)</span><textarea id="first" rows="3">We're working in ${esc(opts.repoDir.replace(/^\/Users\/[^/]+/, '~'))} today. Read its CLAUDE.md and README if it has them, then give me a short status of where it stands and wait for instructions.</textarea></label>` : ''}
     <div class="modal-foot"><span id="lmsg" class="muted"></span><button class="btn" id="go" disabled>Launch</button></div>
   </div>`;
   document.body.appendChild(dlg);
@@ -618,7 +706,27 @@ async function openLauncher() {
         await new Promise((r) => setTimeout(r, 1000));
         await loadHost();
         const s = host?.sessions.find((x) => x.tmux === sess);
-        if (s) { close(); location.hash = 's=' + s.id; return; }
+        if (s) {
+          if (opts.repoDir) {
+            try { await api(`api/session/${s.id}/repo`, { dir: opts.repoDir }); } catch { /* pin is optional */ }
+            const first = dlg.querySelector('#first')?.value.trim();
+            if (first) {
+              // Wait until Claude Code is ready: a fresh session can open with a dialog, and text typed then lands in the dialog.
+              dlg.querySelector('#lmsg').textContent = 'Up. Waiting for it to be ready…';
+              let ready = false, blocked = false;
+              for (let k = 0; k < 20 && !ready && !blocked; k++) {
+                await new Promise((r) => setTimeout(r, 1000));
+                await loadHost();
+                const cur = host?.sessions.find((x) => x.id === s.id);
+                blocked = cur?.state === 'waiting';
+                ready = k >= 2 && cur?.state === 'idle';
+              }
+              if (ready) { try { await api(`api/session/${s.id}/send`, { text: first }); } catch (e) { drafts[s.id] = first; } }
+              else drafts[s.id] = first; // left in the box, unsent; the prompt card shows what it's asking
+            }
+          }
+          close(); location.hash = 's=' + s.id; return;
+        }
       }
       dlg.querySelector('#lmsg').textContent = `${sess} is running in tmux, but Claude Code hasn't reported in yet. Check it with "attach ${sess}".`;
     } catch (e) { dlg.querySelector('#lmsg').textContent = 'Not started: ' + e.message; go.disabled = false; go.textContent = `Launch ${sess}`; }

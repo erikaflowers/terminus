@@ -10,6 +10,7 @@ import { hostname } from 'node:os';
 import { listPanes, listClaude, type ClaudeSession, type Pane } from './scan.ts';
 import { Transcript } from './transcript.ts';
 import { redact } from './redact.ts';
+import { listProjects, browse } from './projects.ts';
 import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus, PROJECTS } from './repo.ts';
 import { readFileSync as readF, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -164,6 +165,26 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     });
   }
 
+  if (path === '/api/projects') {
+    listProjects(url.searchParams.has('fresh')).then((rows) => {
+      const agents: Record<string, any[]> = {};
+      for (const s of sessions) { const d = repoChoice(s).dir; if (d) (agents[d] ??= []).push({ id: s.id, agent: s.agent, agentKey: s.agentKey, state: state(s) }); }
+      json(res, { root: PROJECTS.replace(homedir(), '~'), providers: providerStatus, projects: rows.map((r) => ({ ...r, dir: r.dir, agents: agents[r.dir] ?? [] })) });
+    }).catch((e) => json(res, { error: String(e.message) }, 500));
+    return;
+  }
+
+  if (path === '/api/project') {
+    const dir = projectDirOf(url.searchParams.get('dir') ?? '');
+    if (!dir || !existsSync(dir)) return json(res, { error: 'not a project folder' }, 404);
+    browse(dir, url.searchParams.get('path') ?? '').then((b) => {
+      if (!b) return json(res, { error: 'cannot open that folder' }, 404);
+      const here = sessions.filter((s) => repoChoice(s).dir === dir).map((s) => summary(s));
+      json(res, { dir, name: base(dir), repo: repoInfo(dir), browse: b, sessions: here, providers: providerStatus });
+    }).catch((e) => json(res, { error: String(e.message) }, 500));
+    return;
+  }
+
   if (path === '/api/doc') {
     const dir = projectDirOf(url.searchParams.get('dir') ?? '');
     const rel = url.searchParams.get('path') ?? '';
@@ -208,6 +229,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
+      if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question or prompt open. Answer it first (the buttons above the box), then send.` }, 409);
       if (m[2] === 'send') {
         const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
         if (!text.trim()) return json(res, { error: 'empty message' }, 400);
