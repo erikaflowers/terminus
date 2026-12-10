@@ -1,0 +1,128 @@
+// Finds what's running on the host: every tmux pane, and which of them are Claude Code sessions.
+// Claude Code writes ~/.claude/sessions/<pid>.json for each live session, including its tmux
+// pane, status and session id. Only those .json files are read; the .key files next to them
+// are credentials and are never opened.
+
+import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { join, basename } from 'node:path';
+import { homedir } from 'node:os';
+
+const HOME = homedir();
+const SESSIONS_DIR = join(HOME, '.claude', 'sessions');
+const PROJECTS_DIR = join(HOME, '.claude', 'projects');
+
+export interface Pane {
+  paneId: string;      // %8
+  session: string;     // tmux session name
+  window: string;      // window index
+  windowName: string;
+  pid: number;
+  command: string;
+  path: string;
+  attached: boolean;
+}
+
+export interface ClaudeSession {
+  id: string;          // Claude Code session id
+  pid: number;
+  paneId?: string;
+  tmuxSession?: string;
+  cwd: string;
+  status: string;      // idle | busy | … as Claude Code reports it
+  version?: string;
+  name?: string;
+  startedAt?: number;
+  transcript?: string; // path to the .jsonl
+  agent: string;       // display name: "Renner", "Lee (newsite)", or the tmux name
+  agentKey: string;    // "renner", used for color
+  group: string;
+  waiting: boolean;    // a permission prompt is on screen
+}
+
+function sh(cmd: string, args: string[]): string {
+  try { return execFileSync(cmd, args, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }); }
+  catch { return ''; }
+}
+
+const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'].find(existsSync) ?? 'tmux';
+
+export function listPanes(): Pane[] {
+  const sep = '<|>'; // plain text: tmux escapes control characters when no UTF-8 locale is set (launchd)
+  const fmt = ['#{pane_id}', '#{session_name}', '#{window_index}', '#{window_name}', '#{pane_pid}', '#{pane_current_command}', '#{pane_current_path}', '#{session_attached}'].join(sep);
+  return sh(TMUX, ['list-panes', '-a', '-F', fmt]).split('\n').filter((l) => l.split(sep).length === 8).map((l) => {
+    const [paneId, session, window, windowName, pid, command, path, att] = l.split(sep);
+    return { paneId, session, window, windowName, pid: Number(pid), command, path: path.replace(HOME, '~'), attached: att !== '0' };
+  });
+}
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
+
+const transcriptCache = new Map<string, string>();
+function findTranscript(id: string, cwd: string): string | undefined {
+  const hit = transcriptCache.get(id);
+  if (hit && existsSync(hit)) return hit;
+  // Claude Code names the folder after the cwd with every non-alphanumeric character turned into "-".
+  const guess = join(PROJECTS_DIR, cwd.replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`);
+  if (existsSync(guess)) { transcriptCache.set(id, guess); return guess; }
+  for (const d of readdirSync(PROJECTS_DIR)) {
+    const p = join(PROJECTS_DIR, d, `${id}.jsonl`);
+    if (existsSync(p)) { transcriptCache.set(id, p); return p; }
+  }
+  return undefined;
+}
+
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+function identify(cwd: string, tmuxSession?: string): { agent: string; agentKey: string; group: string } {
+  const m = cwd.match(/\/agent-([a-z0-9]+)(?:\/|$)/i);
+  if (m) {
+    const key = m[1].toLowerCase();
+    const copy = tmuxSession && tmuxSession.toLowerCase().startsWith(key + '-') ? tmuxSession.slice(key.length + 1) : '';
+    return { agent: cap(key) + (copy ? ` (${copy})` : ''), agentKey: key, group: 'Crew' };
+  }
+  const name = tmuxSession || basename(cwd);
+  return { agent: name, agentKey: name.toLowerCase(), group: basename(cwd) };
+}
+
+// A permission or choice prompt on screen means the session is waiting on a human.
+// The pane text is only pattern-matched here; it is never stored or sent anywhere.
+const WAIT_RE = /(Do you want to |Would you like to |❯ 1\. Yes|Press Enter to continue|\(y\/n\))/;
+function waitingOnHuman(paneId?: string): boolean {
+  if (!paneId) return false;
+  const txt = sh(TMUX, ['capture-pane', '-p', '-t', paneId, '-S', '-20']);
+  return WAIT_RE.test(txt);
+}
+
+export function listClaude(panes: Pane[]): ClaudeSession[] {
+  let files: string[] = [];
+  try { files = readdirSync(SESSIONS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch { return []; }
+  const paneIds = new Set(panes.map((p) => p.paneId));
+  const out: ClaudeSession[] = [];
+  for (const f of files) {
+    let d: any;
+    try { d = JSON.parse(readFileSync(join(SESSIONS_DIR, f), 'utf8')); } catch { continue; }
+    if (!d?.pid || !d?.sessionId || !alive(d.pid)) continue;
+    const tm = typeof d.tmux === 'string' ? d.tmux : '';
+    const paneId = tm.includes('.') ? tm.slice(tm.lastIndexOf('.') + 1) : undefined;
+    const pane = panes.find((p) => p.paneId === paneId);
+    const tmuxSession = pane?.session ?? (tm ? tm.split(':')[0] : undefined);
+    const cwd = String(d.cwd ?? '');
+    const who = identify(cwd, tmuxSession);
+    out.push({
+      id: d.sessionId,
+      pid: d.pid,
+      paneId: paneId && paneIds.has(paneId) ? paneId : undefined,
+      tmuxSession,
+      cwd: cwd.replace(HOME, '~'),
+      status: String(d.status ?? 'unknown'),
+      version: d.version,
+      name: d.name,
+      startedAt: d.startedAt,
+      transcript: findTranscript(d.sessionId, cwd),
+      ...who,
+      waiting: waitingOnHuman(paneId),
+    });
+  }
+  return out.sort((a, b) => a.group.localeCompare(b.group) || a.agent.localeCompare(b.agent));
+}

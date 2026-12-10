@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Terminus">
+<meta name="theme-color" content="#2C2416">
+<title>Terminus</title>
+<script>
+  // Served at :7840/terminus (Tailscale strips the prefix) or locally at /. Build asset URLs from our own path.
+  window.BASE = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+  document.write('<link rel="stylesheet" href="' + BASE + 'app.css">');
+</script>
+</head>
+<body>
+<div class="shell" id="shell">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div class="brand-mark">T</div>
+      <div>
+        <div class="brand-name">Terminus</div>
+        <div class="brand-host" id="host">…</div>
+      </div>
+    </div>
+    <button class="nav-item home" id="go-home"><span class="nav-ico">◫</span> Host map</button>
+    <div id="nav"></div>
+    <div class="sidebar-foot" id="foot">read-only preview · P0</div>
+  </aside>
+
+  <main class="main">
+    <header class="topnav" id="topnav"></header>
+    <section class="center" id="center"></section>
+  </main>
+
+  <aside class="inspector" id="inspector"></aside>
+</div>
+<script>document.write('<script src="' + BASE + 'app.js"><\/script>');</script>
+</body>
+</html>

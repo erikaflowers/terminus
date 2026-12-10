@@ -180,8 +180,8 @@ The board and the dashboards keep running underneath. 2.0 surfaces them; it does
 
 | Phase | Delivers | Done when |
 |---|---|---|
-| **P0 Spike** (a few days) | terminusd finds every session on the Mini and follows the records; a read-only web page on the tailnet shows the Host Map and one rendered conversation. Check the record format against the current Claude Code; try the hooks. | Allison opens it on her phone and sees the crew live. |
-| **P1 Observer** | The Labrador-derived shell; the Mac app (Electron, dock icon); Host Map with states and the attention queue; read-only conversations; terminal drawer with input; Places; the projects index; Cmd-K. Used daily alongside Terminus 1. | She stops opening tailnet URLs by hand. |
+| **P0 Spike** (built 2026-12-09, `v2/terminusd`) | terminusd finds every session on the Mini and follows the records; a read-only web page on the tailnet shows the Host Map and one rendered conversation. Check the record format against the current Claude Code; try the hooks. | Allison opens it on her phone and sees the crew live. |
+| **P1 Observer** | The Labrador-derived shell; the Mac app (Electron, dock icon) and the native menu-bar companion; Host Map with states and the attention queue; read-only conversations; terminal drawer with input; Places; the projects index; Cmd-K. Used daily alongside Terminus 1. | She stops opening tailnet URLs by hand. |
 | **P2 Inspector + MCP** | Plan, checklist, links (harvested automatically), now/next, servers, the project card in context. Agents write to it; the crew instructions are updated. | She and an agent check off the same plan. |
 | **P3 Chat-native** | Message box, permission buttons, interrupt, launch and copies, shutdown and reboot readiness, notifications, phone polish. | Terminus 1 isn't needed for daily work. |
 | **P4 Relic board** | Live board with agents as participants: stickies, clusters, diagrams; boards per project and the global wall. | We run a planning session on stickies together. |
@@ -215,4 +215,12 @@ The board and the dashboards keep running underneath. 2.0 surfaces them; it does
 | Cost | ~150 MB app and some memory per window | Leanest and most native feel | Small app; Safari engine quirks |
 | Time to P1 | Weeks | Months | Weeks, plus learning Rust |
 
-**Recommendation:** Electron for the Mac app now. On the phone, a home-screen web app first (iOS gives those push notifications). If she later wants a widget, a Live Activity for "Muno needs a yes", or Shortcuts, add a small native Swift companion that talks to the same terminusd. That avoids rewriting the client.
+**Decided (2026-12-09): Electron is the desktop app, plus a native menu-bar companion.**
+
+- **The desktop app is Electron.** Every window, conversation, inspector and board lives there.
+- **The menu-bar companion is a small native Swift app** that Allison can leave running all day. It shows agent status at a glance: one dot per agent (working, needs you, idle) and a count in the menu bar when someone needs her. Its menu lists the agents with their "now doing" line.
+- **It's a companion, not a second app.** It reads status from terminusd (the same `/api/host` feed the web view uses) and every click hands off to the Electron app through a deep link (`terminus://session/<id>`), which opens or focuses that conversation. It has no conversation view, no inspector and no settings beyond which host to watch.
+- **Why native for this piece:** it's always on, so it should be tiny (a few MB of memory, not an Electron process). Native also gets the things Electron can't: macOS widgets, a Shortcuts action ("which agents need me?") and later a Live Activity on the iPhone. It's small enough that a second codebase is cheap.
+- **When:** P1 alongside the Electron app; it needs only `/api/host` and the deep link.
+
+**Earlier recommendation, for the record:** Electron for the Mac app now. On the phone, a home-screen web app first (iOS gives those push notifications). If she later wants a widget, a Live Activity for "Muno needs a yes", or Shortcuts, add a small native Swift companion that talks to the same terminusd. That avoids rewriting the client.

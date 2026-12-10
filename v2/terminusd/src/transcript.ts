@@ -1,0 +1,206 @@
+// Follows one Claude Code transcript (~/.claude/projects/<folder>/<session>.jsonl) and turns it
+// into a short list of display events. The record format isn't a published API, so every
+// assumption about it lives in this file. Unknown entry types are skipped, never fatal.
+
+import { openSync, readSync, closeSync, statSync } from 'node:fs';
+import { redact } from './redact.ts';
+
+export type Ev =
+  | { n: number; t: string; kind: 'user'; text: string }
+  | { n: number; t: string; kind: 'assistant'; text: string }
+  | { n: number; t: string; kind: 'command'; text: string }
+  | { n: number; t: string; kind: 'tool'; id: string; name: string; title: string; detail?: string; diff?: { old: string; new: string } }
+  | { n: number; t: string; kind: 'result'; id: string; text: string; error: boolean }
+  | { n: number; t: string; kind: 'compact'; text: string };
+
+export interface Meta {
+  title?: string;
+  branch?: string;
+  prs: { url: string; number?: number; repo?: string }[];
+  todos?: { text: string; status: string }[];
+  files: string[];          // files the agent edited or wrote
+  links: string[];          // URLs that came up in the conversation
+  lastAt?: string;
+  lastKind?: string;
+  nowDoing?: string;
+  model?: string;
+}
+
+const MAX_EVENTS = 4000;
+const MAX_TEXT = 6000;
+const MAX_RESULT = 3000;
+const URL_RE = /https?:\/\/[^\s)<>\]"'`]+/g;
+
+const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s);
+const home = process.env.HOME ?? '';
+const tidy = (p: unknown) => (typeof p === 'string' ? p.replace(home, '~') : '');
+
+function toolTitle(name: string, input: any): { title: string; detail?: string; diff?: { old: string; new: string } } {
+  const i = input ?? {};
+  switch (name) {
+    case 'Bash':
+      return { title: i.description || 'Run a command', detail: i.command };
+    case 'Read':
+      return { title: `Read ${tidy(i.file_path)}` };
+    case 'Write':
+      return { title: `Write ${tidy(i.file_path)}`, detail: clip(String(i.content ?? ''), 1500) };
+    case 'Edit':
+      return { title: `Edit ${tidy(i.file_path)}`, diff: { old: clip(String(i.old_string ?? ''), 2000), new: clip(String(i.new_string ?? ''), 2000) } };
+    case 'Grep':
+    case 'Glob':
+      return { title: `${name} ${i.pattern ?? ''}`, detail: i.path ? tidy(i.path) : undefined };
+    case 'Agent':
+    case 'Task':
+      return { title: `Agent: ${i.description ?? ''}`, detail: clip(String(i.prompt ?? ''), 1500) };
+    case 'WebFetch':
+      return { title: `Fetch ${i.url ?? ''}` };
+    case 'WebSearch':
+      return { title: `Search: ${i.query ?? ''}` };
+    case 'TodoWrite':
+      return { title: 'Update the to-do list' };
+    default: {
+      const short = name.startsWith('mcp__') ? name.split('__').slice(2).join(' ') : name;
+      const arg = i.url ?? i.query ?? i.file_path ?? i.filename ?? i.path ?? i.title ?? i.element ?? '';
+      const json = JSON.stringify(i);
+      return { title: (short.replace(/^browser_/, '').replace(/_/g, ' ') + (arg ? ` ${tidy(String(arg)) || arg}` : '')).trim(), detail: json && json !== '{}' ? clip(json, 1200) : undefined };
+    }
+  }
+}
+
+function resultText(c: any): string {
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.map((b) => (b?.type === 'text' ? b.text : b?.type === 'image' ? '[image]' : '')).join('\n');
+  return '';
+}
+
+export class Transcript {
+  path: string;
+  offset = 0;
+  partial = '';
+  events: Ev[] = [];
+  seq = 0;
+  meta: Meta = { prs: [], files: [], links: [] };
+
+  constructor(path: string) {
+    this.path = path;
+  }
+
+  /** Read whatever was appended since last time. Returns true if anything new arrived. */
+  update(): boolean {
+    let size: number;
+    try { size = statSync(this.path).size; } catch { return false; }
+    if (size < this.offset) { this.offset = 0; this.partial = ''; this.events = []; this.meta = { prs: [], files: [], links: [] }; }
+    if (size === this.offset) return false;
+    const fd = openSync(this.path, 'r');
+    try {
+      const CHUNK = 1 << 20;
+      const buf = Buffer.alloc(CHUNK);
+      while (this.offset < size) {
+        const n = readSync(fd, buf, 0, Math.min(CHUNK, size - this.offset), this.offset);
+        if (n <= 0) break;
+        this.offset += n;
+        const text = this.partial + buf.toString('utf8', 0, n);
+        const lines = text.split('\n');
+        this.partial = lines.pop() ?? '';
+        for (const l of lines) if (l) this.ingest(l);
+      }
+    } finally { closeSync(fd); }
+    if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
+    return true;
+  }
+
+  private push(e: any) {
+    e.n = ++this.seq;
+    this.events.push(e as Ev);
+  }
+
+  private ingest(line: string) {
+    let d: any;
+    try { d = JSON.parse(line); } catch { return; }
+    const t: string = d.timestamp ?? '';
+    const m = this.meta;
+    switch (d.type) {
+      case 'ai-title': if (d.aiTitle) m.title = redact(String(d.aiTitle)); return;
+      case 'pr-link':
+        if (d.prUrl && !m.prs.some((p) => p.url === d.prUrl)) m.prs.push({ url: d.prUrl, number: d.prNumber, repo: d.prRepository });
+        return;
+      case 'user':
+      case 'assistant':
+        break;
+      default:
+        return;
+    }
+    if (d.isSidechain) return;
+    if (d.gitBranch) m.branch = d.gitBranch;
+    if (t) m.lastAt = t;
+    const msg = d.message ?? {};
+    if (d.type === 'assistant' && msg.model && msg.model !== '<synthetic>') m.model = msg.model;
+
+    if (d.isCompactSummary) {
+      this.push({ t, kind: 'compact', text: 'Context was compacted here. Earlier conversation was summarized.' });
+      m.lastKind = 'compact';
+      return;
+    }
+    if (d.isMeta) return;
+
+    const content = msg.content;
+    if (d.type === 'user') {
+      if (typeof content === 'string') this.userText(t, content);
+      else if (Array.isArray(content)) {
+        for (const b of content) {
+          if (b?.type === 'text') this.userText(t, b.text ?? '');
+          else if (b?.type === 'tool_result') {
+            const txt = redact(clip(resultText(b.content), MAX_RESULT));
+            this.push({ t, kind: 'result', id: b.tool_use_id, text: txt, error: !!b.is_error });
+            m.lastKind = 'result';
+          }
+        }
+      }
+      return;
+    }
+    // assistant
+    if (!Array.isArray(content)) return;
+    for (const b of content) {
+      if (b?.type === 'text' && b.text?.trim()) {
+        const txt = redact(clip(b.text, MAX_TEXT));
+        this.push({ t, kind: 'assistant', text: txt });
+        for (const u of txt.match(URL_RE) ?? []) if (!m.links.includes(u)) m.links.push(u);
+        m.lastKind = 'assistant';
+      } else if (b?.type === 'tool_use') {
+        const name = String(b.name ?? 'tool');
+        const tt = toolTitle(name, b.input);
+        const ev: any = { t, kind: 'tool', id: b.id, name, title: redact(tt.title) };
+        if (tt.detail) ev.detail = redact(String(tt.detail));
+        if (tt.diff) ev.diff = { old: redact(tt.diff.old), new: redact(tt.diff.new) };
+        this.push(ev);
+        m.lastKind = 'tool';
+        m.nowDoing = ev.title;
+        if ((name === 'Edit' || name === 'Write') && b.input?.file_path) {
+          const f = tidy(b.input.file_path);
+          m.files = [f, ...m.files.filter((x) => x !== f)].slice(0, 40);
+        }
+        if (Array.isArray(b.input?.todos)) {
+          m.todos = b.input.todos.map((x: any) => ({ text: redact(String(x.content ?? x.subject ?? x.activeForm ?? '')), status: String(x.status ?? 'pending') }));
+        }
+      }
+    }
+    if (m.links.length > 60) m.links.splice(0, m.links.length - 60);
+  }
+
+  private userText(t: string, raw: string) {
+    const text = raw.trim();
+    if (!text) return;
+    const cmd = text.match(/<command-name>([^<]+)<\/command-name>/);
+    if (cmd) { this.push({ t, kind: 'command', text: cmd[1] }); return; }
+    if (/^<(local-command|system-reminder|bash-|task-notification)/.test(text)) return;
+    if (text.startsWith('[Request interrupted')) { this.push({ t, kind: 'command', text: 'interrupted' }); return; }
+    this.push({ t, kind: 'user', text: redact(clip(text, MAX_TEXT)) });
+    this.meta.lastKind = 'user';
+  }
+
+  since(n: number, limit = 600): Ev[] {
+    if (n <= 0) return this.events.slice(-limit);
+    const i = this.events.findIndex((e) => e.n > n);
+    return i < 0 ? [] : this.events.slice(i, i + 2000);
+  }
+}
