@@ -425,7 +425,7 @@ function renderPending() {
   const el = $('pending-note'); if (!el || !convo) return;
   const now = Date.now();
   convo.pending = convo.pending.filter((p) => now - p.at < 120000);
-  if (!convo.pending.length) { el.hidden = true; return; }
+  if (!convo.pending.length) { el.hidden = true; el.innerHTML = ''; return; }
   const p = convo.pending[convo.pending.length - 1];
   const late = now - p.at > 20000;
   el.hidden = false;

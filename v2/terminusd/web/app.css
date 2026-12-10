@@ -1,6 +1,10 @@
 /* Terminus 2.0, P0. Layout and palette lifted from Labrador's default theme ("Warm Earth"):
    dark sidebar, cream workspace, right inspector. P1 copies Labrador's React components proper. */
 
+/* The hidden attribute always wins: several boxes set display:flex, which used to override it
+   (a finished "Sent…" note stayed on screen). */
+[hidden] { display: none !important; }
+
 :root {
   --bg-primary: #F5EEE6;
   --bg-secondary: #EDE6DC;
