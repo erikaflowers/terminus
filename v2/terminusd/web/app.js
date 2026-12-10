@@ -137,7 +137,7 @@ async function loadHost() {
 
 let convoBusy = false;
 async function loadConvo() {
-  if (!current || convoBusy) return;
+  if (!current || convoBusy || convo?.ended) return;
   const c = convo;
   convoBusy = true;
   try {
@@ -151,7 +151,11 @@ async function loadConvo() {
     c.loaded = true;
     renderTop(); renderInspector(); renderPrompt(); renderPending();
   } catch (e) {
-    if (e.status === 404 && convo === c) $('chat').innerHTML = '<p class="empty">That session has ended.</p>';
+    if (e.status === 404 && convo === c) {
+      c.ended = true;
+      $('chat').insertAdjacentHTML('beforeend', '<div class="divider">This session has ended.</div>');
+      $('composer')?.remove(); $('hint') && ($('hint').textContent = '');
+    }
   } finally { convoBusy = false; }
 }
 

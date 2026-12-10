@@ -1,0 +1,54 @@
+{
+  "name": "terminus2",
+  "productName": "Terminus 2",
+  "version": "2.0.0-p1.1",
+  "private": true,
+  "description": "Terminus 2.0 desktop shell: a window onto terminusd on the host. The UI is served by the host, so UI changes need only a reload, not a rebuild.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "./dist.sh"
+  },
+  "build": {
+    "appId": "dev.matilda.terminus2",
+    "productName": "Terminus 2",
+    "artifactName": "Terminus-2-${version}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "offline.html",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "minimumSystemVersion": "13.0",
+      "extendInfo": {
+        "LSUIElement": false
+      }
+    },
+    "protocols": [
+      {
+        "name": "Terminus 2",
+        "schemes": [
+          "terminus2"
+        ]
+      }
+    ],
+    "dmg": {
+      "title": "Terminus 2"
+    },
+    "npmRebuild": false
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "dependencies": {}
+}

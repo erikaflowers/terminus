@@ -225,3 +225,11 @@ a.nav-item { color: var(--sidebar-text); }
 .muted { color: var(--text-muted); font-weight: 400; }
 .modal-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; font-size: 13px; }
 @media (max-width: 760px) { .composer-wrap { padding-left: 10px; padding-right: 10px; } .convo .jump { bottom: 96px; } }
+
+/* ── Inside the desktop app (preload adds html.in-app): room for the window buttons, drag areas ── */
+html.in-app .sidebar { padding-top: 46px; position: relative; }
+html.in-app .sidebar::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 40px; -webkit-app-region: drag; }
+html.in-app .brand, html.in-app .topnav, html.in-app .inspector-drag { -webkit-app-region: drag; }
+html.in-app .topnav button, html.in-app .topnav a, html.in-app .topnav input { -webkit-app-region: no-drag; }
+html.in-app .topnav { user-select: none; }
+@media (max-width: 760px) { html.in-app .topnav { padding-left: 86px; } }

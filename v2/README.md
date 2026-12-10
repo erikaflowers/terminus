@@ -18,3 +18,12 @@ The host service. It finds every tmux pane and Claude Code session on the host, 
 - **Side by side with Terminus 1:** sessions stay ordinary tmux sessions. Terminus 1, `attach <name>` and the reboot restore all see the same panes. If someone is scrolled back in a pane (tmux copy mode), sending first leaves copy mode.
 
 Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `web/` (plain HTML/CSS/JS in Labrador's look; P1 moves to React with Labrador's components).
+
+## app (Terminus 2.app, the desktop shell)
+
+`v2/app`: a thin Electron shell. It loads the page terminusd serves (default `https://julians-mac-mini.taila3dc77.ts.net:7840/terminus`), so **UI changes need only a reload (⌘R), not a rebuild**. Rebuild only when the shell itself changes.
+
+- **Adds:** a dock icon and a badge with how many agents need you; native notifications ("Lee needs you", "Heavy finished"; click to open that conversation); a global hotkey **⌃⌥Space** to show or hide it; ⌘N new session, ⌘0 host map; an offline screen that reconnects by itself; `terminus2://session/<id>` links (for the menu-bar companion later).
+- **Holds nothing:** window size and an optional host URL in `~/Library/Application Support/Terminus 2/config.json` (`{"url": "…"}`; Help → Settings File…). No Node in the page, no file access.
+- **Build:** `cd v2/app && npm install && node node_modules/electron/install.js && npm run dist` (Apple Silicon DMG, ad-hoc signed, in `dist/`). `dist.sh` builds from a staging copy because electron-builder otherwise walks up into Terminus 1's `package.json`.
+- Separate app id (`dev.matilda.terminus2`) and link scheme from Terminus 1, so both can be installed side by side.
