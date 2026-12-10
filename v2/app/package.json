@@ -1,7 +1,7 @@
 {
   "name": "terminus2",
   "productName": "Terminus 2",
-  "version": "2.0.0-p1.2",
+  "version": "2.0.0-p1.3",
   "private": true,
   "description": "Terminus 2.0 desktop shell: a window onto terminusd on the host. The UI is served by the host, so UI changes need only a reload, not a rebuild.",
   "main": "main.js",
