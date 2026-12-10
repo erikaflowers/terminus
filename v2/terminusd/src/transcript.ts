@@ -56,6 +56,8 @@ function toolTitle(name: string, input: any): { title: string; detail?: string; 
       return { title: `Fetch ${i.url ?? ''}` };
     case 'WebSearch':
       return { title: `Search: ${i.query ?? ''}` };
+    case 'AskUserQuestion':
+      return { title: `Asked: ${i.questions?.[0]?.question ?? ''}`, detail: (i.questions ?? []).map((q: any) => `${q.question}\n${(q.options ?? []).map((o: any, k: number) => `  ${k + 1}. ${o.label}`).join('\n')}`).join('\n\n') };
     case 'TodoWrite':
       return { title: 'Update the to-do list' };
     default: {
@@ -188,7 +190,7 @@ export class Transcript {
   }
 
   private userText(t: string, raw: string) {
-    const text = raw.trim();
+    const text = raw.replace(/<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>/g, '$1').trim();
     if (!text) return;
     const cmd = text.match(/<command-name>([^<]+)<\/command-name>/);
     if (cmd) { this.push({ t, kind: 'command', text: cmd[1] }); return; }
@@ -196,6 +198,12 @@ export class Transcript {
     if (text.startsWith('[Request interrupted')) { this.push({ t, kind: 'command', text: 'interrupted' }); return; }
     this.push({ t, kind: 'user', text: redact(clip(text, MAX_TEXT)) });
     this.meta.lastKind = 'user';
+  }
+
+  before(n: number, limit = 400): Ev[] {
+    const i = this.events.findIndex((e) => e.n >= n);
+    const end = i < 0 ? this.events.length : i;
+    return this.events.slice(Math.max(0, end - limit), end);
   }
 
   since(n: number, limit = 600): Ev[] {

@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
 import { listPanes, listClaude, type ClaudeSession, type Pane } from './scan.ts';
 import { Transcript } from './transcript.ts';
+import { redact } from './redact.ts';
 import { check } from './access.ts';
+import { sendText, sendKey, promptLines, listAgents, launch } from './actions.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -86,10 +88,10 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  if (req.method === 'POST') return handlePost(req, res, path, who.who);
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    // Read-only service. Drain the body before answering (doctrine §9c, step 7).
     req.resume();
-    req.on('end', () => send(res, 405, '{"error":"read-only"}'));
+    req.on('end', () => send(res, 405, '{"error":"method not allowed"}'));
     return;
   }
 
@@ -113,18 +115,81 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     if (!s) return json(res, { error: 'no such session' }, 404);
     const t = transcriptFor(s);
     const since = Number(url.searchParams.get('since') ?? 0) || 0;
+    const before = Number(url.searchParams.get('before') ?? 0) || 0;
+    if (before) return json(res, { events: t ? t.before(before) : [], first: t?.events[0]?.n ?? 0 });
+    let prompt: string[] | undefined;
+    if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
     return json(res, {
       session: summary(s),
+      prompt,
+      first: t?.events[0]?.n ?? 0,
       events: t ? t.since(since) : [],
       seq: t?.seq ?? 0,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs } : null,
     });
   }
 
+  if (path === '/api/agents') {
+    const running = new Set(sessions.map((s) => s.tmuxSession));
+    return json(res, { agents: listAgents().map((a) => ({ key: a.key, name: a.name, running: running.has(a.key) })) });
+  }
+
   if (path === '/api/health') return json(res, { ok: true, scannedAt, sessions: sessions.length });
   send(res, 404, '{"error":"not found"}');
 }
 
+// ── Actions (POST). Same device allowlist as viewing, plus a custom header so a page on another
+// site can't fire a request at us. Bodies are always read before answering (doctrine §9c, step 7).
+function readBody(req: IncomingMessage, limit = 64 * 1024): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks: Buffer[] = []; let tooBig = false;
+    req.on('data', (c: Buffer) => { size += c.length; if (size > limit) tooBig = true; else chunks.push(c); });
+    req.on('end', () => {
+      if (tooBig) return reject(new Error('message too long'));
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('bad JSON')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function handlePost(req: IncomingMessage, res: ServerResponse, path: string, who: string) {
+  let body: any;
+  try { body = await readBody(req); } catch (e: any) { return json(res, { error: e.message }, 400); }
+  if (req.headers['x-terminus'] !== '1' || !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+    return json(res, { error: 'missing X-Terminus header' }, 403);
+  }
+  const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
+  try {
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key)$/);
+    if (m) {
+      const s = sessions.find((x) => x.id === m[1]);
+      if (!s) return json(res, { error: 'no such session' }, 404);
+      if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
+      if (m[2] === 'send') {
+        const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
+        if (!text.trim()) return json(res, { error: 'empty message' }, 400);
+        await sendText(s.paneId, text);
+        log(`send ${s.agent} (${s.tmuxSession} ${s.paneId}) ${text.length} chars`);
+      } else {
+        sendKey(s.paneId, String(body.key ?? ''));
+        log(`key ${String(body.key)} -> ${s.agent} (${s.tmuxSession} ${s.paneId})`);
+      }
+      setTimeout(scan, 400);
+      return json(res, { ok: true });
+    }
+    if (path === '/api/launch') {
+      const sess = launch(String(body.agent ?? ''), body.project ? String(body.project) : undefined);
+      log(`launch ${sess}`);
+      setTimeout(scan, 1500);
+      return json(res, { ok: true, tmux: sess });
+    }
+    return json(res, { error: 'not found' }, 404);
+  } catch (e: any) {
+    log(`failed ${path}: ${e.message}`);
+    return json(res, { error: e.message }, 400);
+  }
+}
+
 scan();
-setInterval(scan, 3000);
+setInterval(scan, 2000);
 createServer(handle).listen(PORT, BIND, () => console.log(`terminusd on http://${BIND}:${PORT} (${sessions.length} Claude sessions on ${HOST})`));

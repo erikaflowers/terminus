@@ -45,7 +45,7 @@ function sh(cmd: string, args: string[]): string {
   catch { return ''; }
 }
 
-const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'].find(existsSync) ?? 'tmux';
+export const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'].find(existsSync) ?? 'tmux';
 
 export function listPanes(): Pane[] {
   const sep = '<|>'; // plain text: tmux escapes control characters when no UTF-8 locale is set (launchd)
@@ -87,7 +87,7 @@ function identify(cwd: string, tmuxSession?: string): { agent: string; agentKey:
 
 // A permission or choice prompt on screen means the session is waiting on a human.
 // The pane text is only pattern-matched here; it is never stored or sent anywhere.
-const WAIT_RE = /(Do you want to |Would you like to |❯ 1\. Yes|Press Enter to continue|\(y\/n\))/;
+const WAIT_RE = /(Do you want to |Would you like to |❯ 1\. |Enter to select|Esc to cancel|Press Enter to continue|\(y\/n\))/;
 function waitingOnHuman(paneId?: string): boolean {
   if (!paneId) return false;
   const txt = sh(TMUX, ['capture-pane', '-p', '-t', paneId, '-S', '-20']);
@@ -121,7 +121,8 @@ export function listClaude(panes: Pane[]): ClaudeSession[] {
       startedAt: d.startedAt,
       transcript: findTranscript(d.sessionId, cwd),
       ...who,
-      waiting: waitingOnHuman(paneId),
+      // Claude Code reports "waiting" itself when a prompt is up; the screen check catches older versions.
+      waiting: d.status === 'waiting' || (d.status !== 'busy' && waitingOnHuman(paneId)),
     });
   }
   return out.sort((a, b) => a.group.localeCompare(b.group) || a.agent.localeCompare(b.agent));

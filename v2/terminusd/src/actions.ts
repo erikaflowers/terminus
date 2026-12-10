@@ -1,0 +1,97 @@
+// The only part of terminusd that changes anything: it types into tmux panes and starts sessions,
+// exactly as Allison would from a terminal. Sessions stay ordinary tmux sessions, so Terminus 1,
+// `attach <name>` from any terminal and the reboot restore all keep working alongside this.
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import { existsSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { TMUX } from './scan.ts';
+
+const CREW_DIR = process.env.TERMINUS_CREW_DIR ?? join(homedir(), 'claude projects', 'Matilda');
+// What `launch` runs in the new pane (dotfiles zsh/common.zsh). `clauded` is an alias in her interactive zsh.
+const AGENT_CMD = process.env.TERMINUS_AGENT_CMD ?? 'unset CLAUDECODE && clauded';
+
+const tmux = (args: string[], input?: string) => {
+  const r = spawnSync(TMUX, args, { input, encoding: 'utf8', timeout: 5000 });
+  if (r.status !== 0) throw new Error((r.stderr || `tmux ${args[0]} failed`).trim());
+  return r.stdout;
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function paneOk(pane: string) {
+  if (!/^%\d+$/.test(pane)) throw new Error('bad pane id');
+  const mode = tmux(['display-message', '-p', '-t', pane, '#{pane_in_mode}']).trim();
+  // Someone scrolled back in Terminus 1 (copy mode): leave it, or the keys go to the scroller.
+  if (mode === '1') tmux(['send-keys', '-t', pane, '-X', 'cancel']);
+}
+
+/**
+ * Type the message into the pane as if Allison typed it, then press Enter.
+ * Not a paste: Claude Code marks multi-line pastes as <pasted_content>, which agents rightly treat
+ * as material rather than as her own words. New lines use Claude Code's "\\ then Enter".
+ */
+export async function sendText(pane: string, text: string) {
+  paneOk(pane);
+  const lines = text.replace(/\s+$/, '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]) tmux(['send-keys', '-t', pane, '-l', lines[i]]);
+    if (i < lines.length - 1) {
+      tmux(['send-keys', '-t', pane, '-l', '\\']);
+      tmux(['send-keys', '-t', pane, 'Enter']);
+      await sleep(30);
+    }
+  }
+  await sleep(Math.min(120 + text.length / 40, 600)); // let Claude Code catch up before Enter
+  tmux(['send-keys', '-t', pane, 'Enter']);
+}
+
+const KEYS = new Set(['Escape', 'Enter', 'Up', 'Down', 'Tab', 'BTab', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+export function sendKey(pane: string, key: string) {
+  if (!KEYS.has(key)) throw new Error('key not allowed');
+  paneOk(pane);
+  tmux(['send-keys', '-t', pane, key]);
+}
+
+/** The bottom of the pane, for showing a permission or choice prompt. Not stored. */
+export function promptLines(pane: string): string[] {
+  if (!/^%\d+$/.test(pane)) return [];
+  const txt = tmux(['capture-pane', '-p', '-t', pane, '-S', '-30']);
+  const lines = txt.replace(/\s+$/, '').split('\n');
+  // Start at the question line if we can find it.
+  // Start at the agent's last bullet (⏺) or the prompt box's top rule, whichever is later.
+  let from = Math.max(0, lines.length - 16);
+  for (let j = lines.length - 1; j >= 0; j--) if (/^(⏺|[─━]{20,}|╭)/.test(lines[j].trim())) { from = j; if (lines[j].trim().startsWith('⏺') || j < lines.length - 14) break; }
+  return lines.slice(from).map((l) => l.replace(/\s+$/, '')).filter((l, k, a) => l || (a[k - 1] ?? '') !== '');
+}
+
+export interface AgentDef { key: string; name: string; folder: string }
+export function listAgents(): AgentDef[] {
+  try {
+    return readdirSync(CREW_DIR, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && /^agent-[a-z0-9]+$/.test(d.name) && existsSync(join(CREW_DIR, d.name, 'CLAUDE.md')))
+      .map((d) => { const key = d.name.slice(6); return { key, name: key.charAt(0).toUpperCase() + key.slice(1), folder: join(CREW_DIR, d.name) }; })
+      .sort((a, b) => a.key.localeCompare(b.key));
+  } catch { return []; }
+}
+
+const hasSession = (name: string) => spawnSync(TMUX, ['has-session', '-t', `=${name}`]).status === 0;
+
+/** Same as `launch <agent> [project]`, but detached: the session runs on the host and Terminus shows it. */
+export function launch(agent: string, project?: string): string {
+  const a = agent.toLowerCase();
+  const p = (project ?? '').toLowerCase().trim();
+  if (!/^[a-z0-9]+$/.test(a)) throw new Error('bad agent name');
+  if (p && !/^[a-z0-9][a-z0-9-]{0,30}$/.test(p)) throw new Error('project names are lowercase letters, digits and dashes');
+  const def = listAgents().find((x) => x.key === a);
+  if (!def) throw new Error(`no agent folder agent-${a}`);
+  const sess = p ? `${a}-${p}` : a;
+  if (hasSession(sess)) throw new Error(`session ${sess} is already running`);
+  tmux(['new-session', '-d', '-s', sess, '-c', def.folder]);
+  tmux(['send-keys', '-t', `=${sess}:`, AGENT_CMD, 'Enter']);
+  return sess;
+}
+
+export function tmuxVersion() {
+  try { return execFileSync(TMUX, ['-V'], { encoding: 'utf8' }).trim(); } catch { return ''; }
+}
