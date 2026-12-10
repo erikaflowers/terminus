@@ -276,6 +276,17 @@ function flash(msg, ok) {
   clearTimeout(flash.t); flash.t = setTimeout(() => { h.classList.remove('err'); h.textContent = ''; }, 4000);
 }
 
+// Compare what arrived with what was sent. If it came out short, say so and give the text back.
+function checkLanded(p, arrived) {
+  const norm = (t) => String(t || '').replace(/\s+/g, ' ').trim();
+  const sent = norm(p.text), got = norm(arrived);
+  if (got.length >= sent.length * 0.9) return;
+  const ta = $('msg');
+  if (ta && !ta.value.trim()) { ta.value = p.text; autosize(); }
+  const h = $('hint');
+  if (h) { h.textContent = `Only part of your message arrived (${got.length} of ${sent.length} characters). Your full text is back in the box; send it again.`; h.classList.add('err'); clearTimeout(flash.t); }
+}
+
 function renderPending() {
   const el = $('pending-note'); if (!el || !convo) return;
   const now = Date.now();
@@ -355,7 +366,7 @@ function buildNodes(events, state) {
     }
     const n = eventNode(e);
     if (n) { frag.appendChild(n); state.toolsEl = null; }
-    if (e.kind === 'user' && state === convo && convo.pending.length) convo.pending.shift();
+    if (e.kind === 'user' && state === convo && convo.pending.length) checkLanded(convo.pending.shift(), e.text);
   }
   return frag;
 }

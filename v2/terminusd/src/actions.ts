@@ -28,21 +28,32 @@ function paneOk(pane: string) {
 
 /**
  * Type the message into the pane as if Allison typed it, then press Enter.
- * Not a paste: Claude Code marks multi-line pastes as <pasted_content>, which agents rightly treat
- * as material rather than as her own words. New lines use Claude Code's "\\ then Enter".
+ * - Not a paste: Claude Code marks pastes as <pasted_content>, which agents treat as material
+ *   rather than as her own words.
+ * - In small pieces with short pauses: a big burst of keys looks like a paste to Claude Code, and
+ *   while it converts that "paste" a following keystroke can wipe the input box (2026-12-09: a
+ *   1,219-character message arrived as its last 197 in a busy session).
+ * - New lines use Claude Code's "\\ then Enter".
  */
+const CHUNK = 96;      // characters per send-keys call
+const GAP_MS = 14;     // pause between pieces
 export async function sendText(pane: string, text: string) {
   paneOk(pane);
   const lines = text.replace(/\s+$/, '').split('\n');
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i]) tmux(['send-keys', '-t', pane, '-l', lines[i]]);
+    const line = lines[i];
+    for (let k = 0; k < line.length; k += CHUNK) {
+      tmux(['send-keys', '-t', pane, '-l', line.slice(k, k + CHUNK)]);
+      await sleep(GAP_MS);
+    }
     if (i < lines.length - 1) {
+      await sleep(60);
       tmux(['send-keys', '-t', pane, '-l', '\\']);
       tmux(['send-keys', '-t', pane, 'Enter']);
-      await sleep(30);
+      await sleep(60);
     }
   }
-  await sleep(Math.min(120 + text.length / 40, 600)); // let Claude Code catch up before Enter
+  await sleep(250); // let Claude Code settle before Enter
   tmux(['send-keys', '-t', pane, 'Enter']);
 }
 
