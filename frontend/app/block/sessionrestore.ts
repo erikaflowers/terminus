@@ -10,8 +10,8 @@
 // Older builds wrote an auto-reconnect init script (`exec … tmux new-session -A`); migrateLegacyPane
 // turns those into a remembered session before the pane's shell first starts.
 
-import { getRemoteConfig, globalConfigAtom } from "@/app/store/agents";
-import { getApi, getBlockComponentModel, WOS } from "@/app/store/global";
+import { agentIdentityMeta, getAgentInfo, getRemoteConfig, globalConfigAtom } from "@/app/store/agents";
+import { atoms, getApi, getBlockComponentModel, WOS } from "@/app/store/global";
 import { globalStore } from "@/app/store/jotaiStore";
 import { RpcApi } from "@/app/store/wshclientapi";
 import { TabRpcClient } from "@/app/store/wshrpcutil";
@@ -21,7 +21,9 @@ import type { ShellIntegrationStatus } from "@/app/view/term/osc-handlers";
 import * as jotai from "jotai";
 import {
     buildAttachCommand,
+    buildDetachClientScriptArgs,
     buildListSessionsCommand,
+    buildSwitchClientScriptArgs,
     LocalHost,
     normalizeProjectName,
     parseLegacyInitScript,
@@ -125,6 +127,10 @@ export function noteCommandDone(blockId: string, exitCode: number | null) {
 
 /** The pane's shell drew its prompt: whatever was attached has detached. */
 export function notePrompt(blockId: string) {
+    if (!autoResumeSeen.has(blockId)) {
+        autoResumeSeen.add(blockId);
+        void autoResumePane(blockId);
+    }
     const was = globalStore.get(getAttachedAtom(blockId));
     if (was == null) {
         return;
@@ -150,14 +156,28 @@ async function forgetFinishedDroid(blockId: string, droid: SessionTarget) {
     }
 }
 
+/** The crew agent a session belongs to (copies like lee-newsite count as Lee), or null. */
+function agentNameFor(session: string): string | null {
+    return isMatildabot(session) ? null : (getAgentInfo(session.split("-")[0])?.name ?? null);
+}
+
+/** Remember the pane's session, and when its agent changes, wear that agent's identity and look. */
 async function rememberSession(blockId: string, target: SessionTarget) {
     const meta = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
-    if (meta?.["session:host"] === target.host && meta?.["session:tmux"] === target.session && !meta?.["session:off"]) {
+    const agentName = agentNameFor(target.session);
+    const sameAgent = (meta?.["agent:name"] ?? null) === agentName;
+    if (
+        meta?.["session:host"] === target.host &&
+        meta?.["session:tmux"] === target.session &&
+        !meta?.["session:off"] &&
+        sameAgent
+    ) {
         return;
     }
+    const identity = sameAgent ? {} : await agentIdentityMeta(meta, agentName);
     await RpcApi.SetMetaCommand(TabRpcClient, {
         oref: WOS.makeORef("block", blockId),
-        meta: { "session:host": target.host, "session:tmux": target.session, "session:off": null },
+        meta: { "session:host": target.host, "session:tmux": target.session, "session:off": null, ...identity },
     });
 }
 
@@ -210,12 +230,26 @@ async function waitForPrompt(blockId: string, timeoutMs: number): Promise<boolea
  * on success, or why not (the pane is busy, bad name). Never creates a session.
  */
 export async function attachPane(blockId: string, host: string, session: string): Promise<string | null> {
-    const cmd = buildAttachCommand(host, session);
+    const cmd = buildAttachCommand(host, session, blockId);
     if (cmd == null) {
         return "Invalid host or session name.";
     }
-    if (globalStore.get(getAttachedAtom(blockId)) != null) {
-        return "This pane is already attached. Detach first (Ctrl-b d).";
+    const current = globalStore.get(getAttachedAtom(blockId));
+    if (current != null) {
+        if (current.host === host && current.session === session) {
+            return null;
+        }
+        // Already in tmux on that machine: switch this client in place (no reconnect)
+        if (current.host === host) {
+            return switchAttachedPane(blockId, host, session);
+        }
+        // Another machine: detach, then attach from the pane's own prompt
+        if (!(await runAt(current.host, buildDetachClientScriptArgs(blockId)))) {
+            await sendToTmux(blockId, current.host, ["d"]);
+        }
+        if (!(await waitFor(() => globalStore.get(getAttachedAtom(blockId)) == null, 8000))) {
+            return "Couldn't detach from the current session.";
+        }
     }
     if (!(await waitForPrompt(blockId, 3000))) {
         return "This pane is busy. Finish what's running, then attach.";
@@ -227,6 +261,171 @@ export async function attachPane(blockId: string, host: string, session: string)
         blockid: blockId,
         inputdata64: stringToBase64(cmd + "\r"),
     });
+    return null;
+}
+
+/**
+ * Resume: restart the pane's shell (clears a hung or broken connection) and attach the session it
+ * remembers. The session itself lives on home and isn't touched. Returns null, else why not.
+ */
+export async function reattachPane(blockId: string): Promise<string | null> {
+    const meta = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
+    const host = meta?.["session:host"] as string;
+    const session = meta?.["session:tmux"] as string;
+    if (!host || !session) {
+        return "This pane doesn't remember a session. Pick one.";
+    }
+    resetPaneState(blockId);
+    await RpcApi.ControllerResyncCommand(TabRpcClient, {
+        tabid: globalStore.get(atoms.staticTabId),
+        blockid: blockId,
+        forcerestart: true,
+    });
+    const err = await attachPane(blockId, host, session);
+    globalStore.set(getAttachErrorAtom(blockId), err);
+    return err;
+}
+
+// --- Auto-resume on start ---
+//
+// When Terminus (or a tab) starts, a pane that remembers a session tries it once, at its first
+// prompt: if the session is running on home, it attaches the usual way (attach-only, typed at the
+// prompt; never creates a session, never replaces the shell). Later prompts never trigger it, so
+// detaching on purpose or Restart shell stays put. Any problem leaves the pane as it was (the
+// session bar still offers Attach / Pick) and prints one line in the pane saying who was last.
+
+const AutoResumeGraceMs = 3000; // keep retrying home this long, for a slow or still-waking network
+const AutoResumeWindowMs = 60_000; // "on start": only prompts this soon after this tab loaded
+const loadedAt = Date.now();
+const autoResumeSeen = new Set<string>();
+
+/** Print a line in the pane itself. Local to the screen only: nothing reaches the shell's input. */
+function printInPane(blockId: string, text: string) {
+    const vm = getBlockComponentModel(blockId)?.viewModel as any;
+    vm?.termRef?.current?.terminal?.write(`\r\n\x1b[2m[Terminus] ${text}\x1b[0m\r\n`);
+}
+
+async function autoResumePane(blockId: string): Promise<void> {
+    try {
+        if (Date.now() - loadedAt > AutoResumeWindowMs) {
+            return;
+        }
+        const meta = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
+        const host = meta?.["session:host"] as string;
+        const session = meta?.["session:tmux"] as string;
+        if (!host || !session || meta?.["session:off"] || isMatildabot(session)) {
+            return;
+        }
+        if (pendingAttach.has(blockId) || globalStore.get(getAttachedAtom(blockId)) != null) {
+            return; // something already attached or is attaching it (Crew Attach, a pick)
+        }
+        const where = `${session} @ ${hostDisplayName(host)}`;
+        const deadline = Date.now() + AutoResumeGraceMs;
+        let sessions = await listSessions(host);
+        while (sessions == null && Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 500));
+            sessions = await listSessions(host);
+        }
+        if (sessions == null) {
+            printInPane(blockId, `Couldn't reach ${hostDisplayName(host)} to resume. Last session: ${where}.`);
+            return;
+        }
+        if (!sessions.some((s) => s.name === session)) {
+            printInPane(blockId, `Last session ${where} isn't running.`);
+            return;
+        }
+        // the user may have started something meanwhile: then leave the pane alone
+        const now = WOS.getObjectValue<Block>(WOS.makeORef("block", blockId))?.meta;
+        if (now?.["session:tmux"] !== session || globalStore.get(getAttachedAtom(blockId)) != null) {
+            return;
+        }
+        const status = shellStatusAtom(blockId);
+        if (status && globalStore.get(status) === "running-command") {
+            printInPane(blockId, `Didn't resume ${where}: this pane is busy.`);
+            return;
+        }
+        const err = await attachPane(blockId, host, session);
+        if (err) {
+            printInPane(blockId, `Couldn't resume ${where}: ${err}`);
+        }
+    } catch (e) {
+        console.warn("[auto-resume] failed", blockId, e);
+    }
+}
+
+async function waitFor(cond: () => boolean, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+        if (cond()) return true;
+        await new Promise((r) => setTimeout(r, 100));
+    }
+    return cond();
+}
+
+const prefixCache = new Map<string, string>();
+
+/** The tmux prefix on `host` as the byte a terminal sends ("C-b" → \x02); Ctrl-b if it can't be read. */
+async function getTmuxPrefix(host: string): Promise<string> {
+    if (prefixCache.has(host)) {
+        return prefixCache.get(host);
+    }
+    let key = "C-b";
+    const args = ["sh", "-c", `PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; tmux show -gv prefix 2>/dev/null`];
+    const cmd =
+        !host || host === LocalHost
+            ? shellJoin(args)
+            : sshCommand(host, args, { sshOpts: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"] });
+    try {
+        const out = ((await getApi().execCommand(cmd)).stdout ?? "").trim();
+        if (/^C-[a-z]$/.test(out)) key = out;
+    } catch {}
+    const byte = String.fromCharCode(key.charCodeAt(2) - 96);
+    prefixCache.set(host, byte);
+    return byte;
+}
+
+/** Run `args` (sh -c …) on `host`; true if it exited 0. */
+async function runAt(host: string, args: string[] | null): Promise<boolean> {
+    if (args == null) return false;
+    const cmd =
+        !host || host === LocalHost
+            ? shellJoin(args)
+            : sshCommand(host, args, { sshOpts: ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"] });
+    try {
+        return (await getApi().execCommand(cmd)).code === 0;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Fallback for panes attached before the client record existed: type the tmux prefix, then each
+ * chunk with a pause (tmux drops keys that arrive in the same burst as the prefix/prompt opening).
+ */
+async function sendToTmux(blockId: string, host: string, chunks: string[]) {
+    const prefix = await getTmuxPrefix(host);
+    for (const chunk of [prefix, ...chunks]) {
+        await RpcApi.ControllerInputCommand(TabRpcClient, { blockid: blockId, inputdata64: stringToBase64(chunk) });
+        await new Promise((r) => setTimeout(r, 250));
+    }
+}
+
+/** Pane is attached on `host`: move its tmux client to `session` (exact name) via tmux's command prompt. */
+async function switchAttachedPane(blockId: string, host: string, session: string): Promise<string | null> {
+    if (!isSafeSessionName(session)) {
+        return "Invalid session name.";
+    }
+    const sessions = await listSessions(host);
+    if (sessions != null && !sessions.some((s) => s.name === session)) {
+        return `${session} isn't running on ${hostDisplayName(host)}.`;
+    }
+    // Exact: the tty this pane's attach recorded on that machine. Else type it via tmux's prompt.
+    if (!(await runAt(host, buildSwitchClientScriptArgs(blockId, session)))) {
+        await sendToTmux(blockId, host, [":", `switch-client -t '=${session}'`, "\r"]);
+    }
+    globalStore.set(getAttachedAtom(blockId), { host, session });
+    globalStore.set(getAttachErrorAtom(blockId), null);
+    await rememberSession(blockId, { host, session });
     return null;
 }
 

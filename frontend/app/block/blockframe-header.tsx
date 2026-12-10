@@ -13,7 +13,7 @@ import {
 import { CollapseSibling, computeCollapse, computeCollapsedFraction, computeExpand } from "@/app/block/collapsemath";
 import { ColorPickerPopover } from "@/app/block/colorpicker";
 import { DurableSessionFlyover } from "@/app/block/durable-session-flyover";
-import { SessionButton } from "@/app/block/sessionbutton";
+import { ReattachButton, SessionButton } from "@/app/block/sessionbutton";
 import { setAgentPref } from "@/app/store/agents";
 import { ContextMenuModel } from "@/app/store/contextmenu";
 import { atoms, recordTEvent, refocusNode, WOS } from "@/app/store/global";
@@ -275,10 +275,8 @@ const BlockFrame_Header = ({
     viewModel,
     preview,
     agentBtnRef,
-    changeAgentModalAtom,
     error,
 }: BlockFrameProps & {
-    changeAgentModalAtom?: jotai.PrimitiveAtom<boolean>;
     error?: Error;
 }) => {
     const [blockData] = WOS.useWaveObjectValue<Block>(WOS.makeORef("block", nodeModel.blockId));
@@ -350,12 +348,12 @@ const BlockFrame_Header = ({
                     </div>
                 </>
             )}
-            {manageAgent && changeAgentModalAtom && (
+            {manageAgent && (
                 <AgentButton
                     ref={agentBtnRef}
                     key="agentbutton"
+                    blockId={nodeModel.blockId}
                     agentName={blockData?.meta?.["agent:name"] as string}
-                    changeAgentModalAtom={changeAgentModalAtom}
                 />
             )}
             {isTerminalBlock && currentBgColor && (
@@ -367,6 +365,13 @@ const BlockFrame_Header = ({
             )}
             {isTerminalBlock && (
                 <SessionButton
+                    blockId={nodeModel.blockId}
+                    savedHost={blockData?.meta?.["session:host"]}
+                    savedSession={blockData?.meta?.["session:tmux"]}
+                />
+            )}
+            {isTerminalBlock && (
+                <ReattachButton
                     blockId={nodeModel.blockId}
                     savedHost={blockData?.meta?.["session:host"]}
                     savedSession={blockData?.meta?.["session:tmux"]}
