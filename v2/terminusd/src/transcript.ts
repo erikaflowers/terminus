@@ -29,6 +29,7 @@ export interface Meta {
   lastTail?: string;        // the end of the agent's latest message (where questions and Go/No-go live)
   lastUser?: string;        // what Allison last said to it
   lastUserAt?: string;
+  pending?: { id: string; name: string; input: any }; // a question or plan waiting for her answer
   touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
@@ -70,6 +71,8 @@ function toolTitle(name: string, input: any): { title: string; detail?: string; 
     }
     case 'PushNotification':
       return { title: `Pinged you: ${String(i.message ?? i.title ?? i.body ?? '').slice(0, 160)}` };
+    case 'ExitPlanMode':
+      return { title: 'Plan ready for your approval', detail: clip(String(i.plan ?? ''), 4000) };
     case 'TodoWrite':
       return { title: 'Update the to-do list' };
     default: {
@@ -169,6 +172,7 @@ export class Transcript {
           else if (b?.type === 'tool_result') {
             const txt = redact(clip(resultText(b.content), MAX_RESULT));
             this.push({ t, kind: 'result', id: b.tool_use_id, text: txt, error: !!b.is_error });
+            if (m.pending?.id === b.tool_use_id) delete m.pending;
             m.lastKind = 'result';
           }
         }
@@ -196,6 +200,13 @@ export class Transcript {
         m.lastKind = 'tool';
         m.nowDoing = ev.title;
         this.touch(b.input);
+        if (name === 'AskUserQuestion' && Array.isArray(b.input?.questions)) {
+          m.pending = { id: b.id, name, input: { questions: b.input.questions.slice(0, 6).map((q: any) => ({
+            question: redact(String(q.question ?? '')), header: q.header ? redact(String(q.header)) : undefined, multiSelect: !!q.multiSelect,
+            options: (q.options ?? []).slice(0, 8).map((o: any) => ({ label: redact(String(o.label ?? '')), description: o.description ? redact(String(o.description)) : undefined })),
+          })) } };
+        }
+        if (name === 'ExitPlanMode') m.pending = { id: b.id, name, input: { plan: redact(clip(String(b.input?.plan ?? ''), 40000)) } };
         if ((name === 'Edit' || name === 'Write') && b.input?.file_path) {
           const f = tidy(b.input.file_path);
           m.files = [f, ...m.files.filter((x) => x !== f)].slice(0, 40);

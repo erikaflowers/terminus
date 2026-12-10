@@ -38,7 +38,7 @@ function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidat
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS } from './actions.ts';
+import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -120,7 +120,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -181,6 +181,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       status: readStatus(s.id),
       chrome: ch,
       prompt,
+      ask: s.waiting ? t?.meta.pending ?? null : null,
       repo: info ? { ...info, pinned: choice.pinned, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
       first: t?.events[0]?.n ?? 0,
@@ -271,7 +272,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       if (st0 === 'waiting') {
         let prompt: string[] | undefined;
         if (s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
-        decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt });
+        decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt, ask: m?.pending ?? null });
       } else if (st0 === 'working') {
         inflight.push({ ...base0, since: m?.lastUserAt });
         continue;
@@ -331,7 +332,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
@@ -356,6 +357,19 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Change effort when it's idle.`), { code: 'busy' });
         const r = await setEffort(pane, String(body.effort ?? ''), readStatus(s.id)?.effort);
         log(`effort ${body.effort} (this session) -> ${s.agent} (${s.tmuxSession})`);
+        return r;
+      }
+      if (m[2] === 'answer') {
+        // A structured answer to the question or plan on screen (the app built a form from the transcript).
+        const pend = transcripts.get(s.id)?.meta.pending;
+        if (!s.waiting || !pend) throw Object.assign(new Error('That question is no longer open.'), { code: 'gone' });
+        if (body.id && body.id !== pend.id) throw Object.assign(new Error('A different question is up now. Look again.'), { code: 'gone' });
+        let r;
+        if (pend.name === 'AskUserQuestion') r = await answerForm(pane, pend.input.questions, Array.isArray(body.answers) ? body.answers : []);
+        else if (body.text) r = await answerWithText(pane, Number(body.option), String(body.text));
+        else { sendKey(pane, String(Number(body.option))); r = { ok: true }; }
+        log(`answer ${pend.name} -> ${s.agent} (${s.tmuxSession}): ${r.ok ? 'ok' : 'stopped: ' + r.error}`);
+        if (!r.ok) throw Object.assign(new Error(r.error), { code: 'form' });
         return r;
       }
       if (m[2] === 'send') {

@@ -113,7 +113,7 @@ function renderQueue() {
     let el = keep.get(k);
     if (!el) {
       el = document.createElement('article'); el.dataset.key = k;
-      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'ask' || x.kind === 'done' ? replyForm(x) : ''}`;
+      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'prompt' ? '<div class="fx-form"></div>' : ''}${x.kind === 'ask' || x.kind === 'done' ? replyForm(x) : ''}`;
       bindReply(el, x);
     }
     keep.delete(k);
@@ -121,6 +121,8 @@ function renderQueue() {
     el.style.setProperty('--c', x.kind === 'pr' ? (x.owner ? color(x.owner.agentKey) : 'var(--border)') : color(x.agentKey));
     el._item = x;
     if (setHTML(el.querySelector('.fx-body'), itemHTML(x))) bindItem(el);
+    const ff = el.querySelector('.fx-form');
+    if (ff) { if (x.ask) mountForm(ff, x.id, x.ask, x.prompt, x.agent); else if (ff.dataset.pid) unmountForm(ff); }
     const f = el.querySelector('form.fx-reply');
     if (f) { const b = f.querySelector('button[type=submit]'); const busy = Act.busy(x.id + ':send'); b.disabled = busy; b.textContent = busy ? 'Sending…' : 'Send'; b.className = 'btn sm' + Act.cls(x.id + ':send'); }
     const want = prev ? prev.nextSibling : box.firstChild;
@@ -148,6 +150,7 @@ function itemHTML(x) {
       <div class="fx-acts">${go}<a class="btn sm ghost" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Review on GitHub ↗</a>${o ? `<a class="btn sm ghost" href="#s=${o.id}">Ask ${esc(o.agent)}</a>` : ''}${later}</div>`;
   }
   const head = (what) => `<div class="fx-head">${avatar(x)}<b>${esc(x.agent)}</b>${x.repo ? `<span class="repo-chip">⎇ ${esc(x.repo)}</span>` : ''}<span class="fx-kind ${x.kind}">${what}</span>${missionsChip(x)}<span class="fx-wait" title="since ${esc(new Date(x.since).toLocaleString())}">${x.kind === 'done' ? '' : 'waiting '}${waited(x.since)}</span></div>`;
+  if (x.kind === 'prompt' && x.ask) return head(x.ask.name === 'ExitPlanMode' ? 'plan to approve' : 'blocked, has a question');
   if (x.kind === 'prompt') {
     // Only the dialog itself: what's below the last rule (the agent's earlier words are above it).
     const lines = x.prompt || [];

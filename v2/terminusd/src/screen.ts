@@ -28,7 +28,8 @@ export interface Chrome {
   hint?: string;                           // the picker's own key help line
 }
 
-const RULE = /^[─━]{20,}\s*$/;
+// A full-width rule. Claude Code may print the session's name inside the top one: "──── my-task ─".
+const RULE = /^(?=.{30,})[─━]{4,}(?: [^─━]{1,80} [─━]+)?\s*$/;
 const MODES: [RegExp, string][] = [
   [/bypass permissions on/i, 'bypass'], [/auto mode on/i, 'auto'], [/manual mode on/i, 'manual'],
   [/accept edits on/i, 'acceptEdits'], [/plan mode on/i, 'plan'],

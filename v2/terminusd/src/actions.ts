@@ -244,3 +244,84 @@ export async function setEffort(pane: string, target: string, current?: string):
   const c = await waitChrome(pane, (x) => x.input.present, 2500);
   return { ok: !!c?.input.present };
 }
+
+// ── Forms: AskUserQuestion and plan approval, answered from the app ─────────────
+// Claude Code 2.1.341, read off the screen (2026-12-10):
+//  - Each question is a tab ("Ask  Colour   Snacks   Submit"); the cursor starts on option 1.
+//  - Single select: arrows to the option, Enter (moves to the next tab).
+//  - Multi select: "[ ]" options toggled with Space; a "Next" row after the options, Enter on it.
+//  - The last option is "Type something else": moving onto it starts a text field; type, then Enter.
+//  - With more than one question there's a Submit tab: "1. Submit answers / 2. Cancel" and a review
+//    ("Colour:  Blue"). We check the review against what was asked for before pressing Enter.
+//  - Plan approval: numbered options; the last one ("Tell Claude what to change") is a text field too.
+const screenText = (pane: string) => (capture(pane) ?? []).join('\n');
+const press = async (pane: string, keys: string[], gap = 70) => { for (const k of keys) { tmux(['send-keys', '-t', pane, k]); await sleep(gap); } };
+const typeLit = async (pane: string, text: string) => { for (let k = 0; k < text.length; k += CHUNK) { tmux(['send-keys', '-t', pane, '-l', text.slice(k, k + CHUNK)]); await sleep(GAP_MS); } };
+
+export interface FormQ { question: string; header?: string; multiSelect?: boolean; options: { label: string }[] }
+export interface FormA { picks: number[]; other?: string } // picks are 1-based option numbers
+
+export async function answerForm(pane: string, qs: FormQ[], answers: FormA[]): Promise<{ ok: boolean; error?: string }> {
+  paneOk(pane);
+  if (!qs.length || qs.length !== answers.length) throw new Error('answers do not match the questions');
+  const scr = screenText(pane);
+  if (!scr.includes(qs[0].question.slice(0, 40))) return { ok: false, error: "The question on screen isn't the one you answered. Open the Terminal to check." };
+  for (let i = 0; i < qs.length; i++) {
+    const q = qs[i], a = answers[i], n = q.options.length;
+    const other = (a.other ?? '').replace(/\s+/g, ' ').trim();
+    const picks = [...new Set(a.picks.filter((p) => p >= 1 && p <= n))].sort((x, y) => x - y);
+    if (!picks.length && !other) return { ok: false, error: `Nothing chosen for "${q.header || q.question}".` };
+    if (i > 0) {
+      // Wait for this question's tab to be showing.
+      const ok = await waitScreen(pane, (t) => t.includes(q.question.slice(0, 40)), 2500);
+      if (!ok) return { ok: false, error: `Didn't get to "${q.header || q.question}". Finish in the Terminal.` };
+    }
+    let at = 1;
+    const moveTo = async (k: number) => { await press(pane, Array(Math.max(0, k - at)).fill('Down')); at = k; };
+    if (!q.multiSelect) {
+      if (other) { await moveTo(n + 1); await sleep(120); await typeLit(pane, other); await sleep(150); }
+      else await moveTo(picks[0]);
+      await press(pane, ['Enter']);
+    } else {
+      for (const p of picks) { await moveTo(p); await press(pane, ['Space']); }
+      if (other) { await moveTo(n + 1); await sleep(120); await typeLit(pane, other); await sleep(150); }
+      await moveTo(n + 2); // "Next"
+      await press(pane, ['Enter']);
+    }
+    await sleep(250);
+  }
+  if (qs.length > 1) {
+    const ok = await waitScreen(pane, (t) => /Submit answers/.test(t), 2500);
+    if (!ok) return { ok: false, error: "The Submit step didn't come up. Finish in the Terminal." };
+    // Check the review: every header should show what was picked.
+    const t = screenText(pane);
+    for (let i = 0; i < qs.length; i++) {
+      const q = qs[i], a = answers[i];
+      const want = [...a.picks.map((p) => q.options[p - 1]?.label), a.other?.trim()].filter(Boolean);
+      const line = t.split('\n').find((l) => q.header && l.trim().startsWith(q.header + ':'));
+      if (line && !want.every((w) => line.includes(String(w).slice(0, 30)))) return { ok: false, error: `The review shows "${line.trim()}", not what you picked. Nothing was submitted; fix it in the Terminal.` };
+    }
+    await press(pane, ['Enter']);
+  }
+  return { ok: true };
+}
+
+/** Plan approval and other numbered prompts whose option `n` is a text field ("Tell Claude what to change"). */
+export async function answerWithText(pane: string, n: number, text: string): Promise<{ ok: boolean }> {
+  paneOk(pane);
+  if (!(n >= 1 && n <= 9)) throw new Error('bad option');
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) throw new Error('empty note');
+  await press(pane, Array(n - 1).fill('Down'));
+  await sleep(120);
+  await typeLit(pane, clean);
+  await sleep(200);
+  await press(pane, ['Enter']);
+  return { ok: true };
+}
+
+async function waitScreen(pane: string, pred: (t: string) => boolean, ms: number): Promise<boolean> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) { if (pred(screenText(pane))) return true; await sleep(120); }
+  return pred(screenText(pane));
+}

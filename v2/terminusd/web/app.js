@@ -179,7 +179,7 @@ async function loadConvo() {
     // A read that left before an action landed shows the world before it: keep its new messages, but
     // not its picture of the mode, prompt or state, or controls would flick back to the old value.
     const stale = t0 < (Act.lastWrite || 0);
-    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; }
+    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; c.ask = d.ask || null; }
     c.meta = d.meta; c.repo = d.repo || null; providers = d.providers || providers;
     if (d.status) c.status = d.status;
     setOnline(true);
@@ -454,6 +454,13 @@ function parsePrompt(lines) {
 function renderPrompt() {
   const el = $('prompt'); if (!el || !convo) return;
   const lines = convo.prompt;
+  if (convo.ask && convo.session?.state === 'waiting') {
+    // A question or plan we can read from the transcript: a real form instead of scraped text.
+    if (el._html) { el.innerHTML = ''; el._html = null; }
+    mountForm(el, convo.id, convo.ask, lines, convo.session.agent);
+    return;
+  }
+  if (el.dataset.pid) unmountForm(el);
   if (!lines || convo.session?.state !== 'waiting') { setHTML(el, ''); return; }
   const opts = [];
   for (const l of lines) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
