@@ -19,6 +19,28 @@ The host service. It finds every tmux pane and Claude Code session on the host, 
   - **PRs:** open PRs on her GitHub account (`gh search prs`, refreshed every 3 min, plus checks, mergeable and size per repo). A PR made in a live session shows that agent, and "Go: merge it" (two-step: click, then Confirm within 5 s) types the Go into that session; with conflicts it asks the agent to fix them first. PRs with no activity in 2 weeks and no live session are listed under "Old PRs", not in the queue.
   - **Side:** in flight (working sessions with their current step), the crew queue (unticked inbox items on the project cards, read from the board's own checkout), gone quiet, old PRs. Dials on top: waiting on you and the oldest wait, in flight, open PRs, crew asks, spend of the live sessions, usage limit.
   - "Later" (or "Seen" for finished work) hides an item on this device until something new happens in it.
+- **Live event feed (`src/events.ts`, `scripts/terminus-hook.sh`):** Claude Code hooks post to terminusd the moment something happens, and terminusd pushes a notice to every open app over Server-Sent Events (`GET /api/events`), so pages refresh at once. The sidebar shows "live". Polls stay as the safety net (every 5 s while live).
+  - **Install:** the hook script is copied to `~/.claude/terminus-hook.sh` and set in `~/.claude/settings.json` as an **async** command hook on Notification, Stop, SubagentStart/Stop, SessionStart/End, UserPromptSubmit, TaskCreated/Completed, PostCompact, PostModelSwitch, and Pre/PostToolUse for AskUserQuestion|ExitPlanMode. Backup: `~/.claude/settings.json.bak-2026-12-10-hooks`. Async plus a one-second cap means a session never waits on Terminus, and nothing happens if terminusd is down. Running sessions pick the hooks up without a restart.
+  - **What's kept:** `POST /api/hook` is local only. Only a few fields are kept, in memory: notification text, background tasks at Stop, task subjects, and subagent ids. Prompts and tool inputs are never kept.
+  - **What the transcripts and scans still decide:** state. The hooks only say "look now" and add those few facts.
+- **Agents on missions (`src/subagents.ts`):** subagents are read from `<transcript>/subagents/agent-*.jsonl` and `.meta.json` (`finished: true` once back), and are shown as running, back or quiet, with steps, the current step and the final report.
+  - **Where they show:** in the Factory under each in-flight session (a session that's idle but still has agents out counts as in flight), on the host map, as live badges on the Agent steps in a conversation, and in the inspector.
+  - **Mission view:** click one to see its brief, its steps as they happen, and its report.
+- **Questions and plans as forms (`web/forms.js`, `POST …/answer`):**
+  - **AskUserQuestion** is built from the transcript: several questions, single or multi select, and typed "something else". terminusd drives Claude Code's tabs, and checks the review screen against her picks before it submits.
+  - **Plan approval** shows the whole plan (from `ExitPlanMode`, not the cut-off screen), the approval options, and a "what to change" note.
+  - Both appear in the conversation and in the Factory, and stay locked until the dialog is gone.
+- **Attachments (`src/uploads.ts`):**
+  - **From her:** paste, drop, 📎 or a phone photo. Each file is saved to `~/.terminus/uploads/<date>/` (folder mode 700, files 600; 25 MB cap; nothing is ever deleted) and goes into the message as `@path`. Send waits for uploads still on their way, and her attachments show as thumbnails in the conversation.
+  - **From the agent:** files sent with `SendUserFile` show as attachment cards. `GET /api/sent` serves only paths that session's transcript sent, never secret-looking names, and redacts text files.
+  - **Pings:** a `PushNotification` becomes a native notification.
+- **Session control:**
+  - **Rewind:** ↶ on any of her messages opens Claude Code's rewind for *that* message. It finds it by text, never by count, then lists what can be restored. It's refused while the agent works, because Esc would interrupt it.
+  - **Past conversations:** listed in New session and per folder in the inspector. Resume runs `clauded --resume <id>` in a new tmux session.
+  - **Queue and background tasks:** Claude Code's queue shows above the box, with Pull back. Background tasks (from the Stop hook) are listed in the inspector.
+  - **Checklist:** comes from the task hooks.
+  - **End session:** sends `/exit`, and closes the tmux session only if that was its sole pane.
+  - **Shutdown protocol:** runs on several agents at once from the Factory, with each one's progress.
 - **The composer (`web/composer.js`), standing in for Claude Code's own input:**
   - **Drafts** are saved in the device's local storage as you type (per session) and cleared only once a send succeeds. A dropped connection, a reload or a closed lid loses nothing. When the host drops, the page stays up with an offline note; the desktop app no longer swaps in its offline screen once the page has loaded.
   - **Status bar:** Claude Code's status line, compact: permission mode (click or Shift+Tab to cycle), model and effort (click for `/model`), context meter with compaction ETA, 5h/7d limits with reset times, session time and lines changed, and Claude Code notices (e.g. "Restart to update"). The data is the status line's own JSON: `scripts/statusline-tee.sh`, installed as `~/.claude/terminus-statusline.sh` and set as `statusLine.command` in `~/.claude/settings.json`, saves it to `~/.claude/terminus-status/<session>.json` and then runs the real status line (`~/.claude/claude-statusline.sh`) unchanged. Mode, spinner and notices are read off the pane (`src/screen.ts`).
