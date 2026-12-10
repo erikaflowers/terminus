@@ -116,7 +116,13 @@ let last = null; // id -> { state, agent }
 async function watch() {
   let d;
   try { const r = await net.fetch(BASE + 'api/host', { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); d = await r.json(); }
-  catch { if (online && win) goOffline('lost the connection to the host'); return; }
+  catch {
+    // Keep the page (and whatever is being typed) on screen; it shows its own offline note and keeps
+    // drafts in local storage. The offline screen is only for when the page never loaded.
+    if (online && win) win.webContents.executeJavaScript('window.terminusConnection && terminusConnection(false)').catch(() => {});
+    return;
+  }
+  if (online && win) win.webContents.executeJavaScript('window.terminusConnection && terminusConnection(true)').catch(() => {});
   if (!online && win && !retryTimer) loadHost();
   const now = new Map(d.sessions.map((s) => [s.id, s]));
   const waiting = d.sessions.filter((s) => s.state === 'waiting');

@@ -1,6 +1,6 @@
-// terminusd, P0 spike: a read-only window onto the host's sessions.
-// Binds loopback only. On the Mini it's mounted on the tailnet at :7840/terminus (doctrine §9c).
-// Nothing here writes to tmux, to Claude Code's files or anywhere else on the host.
+// terminusd: the host side of Terminus 2. Reads sessions, transcripts, repos and screens; types into
+// tmux panes only through actions.ts. Binds loopback only. On the Mini it's mounted on the tailnet at
+// :7840/terminus (doctrine §9c).
 
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -38,7 +38,10 @@ function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidat
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, promptLines, listAgents, launch } from './actions.ts';
+import { sendText, sendKey, sendRaw, promptLines, listAgents, launch } from './actions.ts';
+import { chrome, screenHtml } from './screen.ts';
+import { readStatus } from './status.ts';
+import { commandsFor, filesFor } from './slash.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -88,6 +91,7 @@ function summary(s: ClaudeSession) {
     title: m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
     prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
     repo: base(repoChoice(s).dir),
+    ctx: readStatus(s.id)?.ctx?.pct,
   };
 }
 
@@ -99,7 +103,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
 
@@ -153,8 +157,12 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
     const choice = repoChoice(s);
     const info = choice.dir ? repoInfo(choice.dir) : null;
+    let ch = null;
+    if (s.paneId) { try { ch = chrome(s.paneId); if (ch) { ch.input.text = redact(ch.input.text); if (ch.input.suggestion) ch.input.suggestion = redact(ch.input.suggestion); if (ch.spinner) ch.spinner = redact(ch.spinner); } } catch { /* pane gone */ } }
     return json(res, {
       session: summary(s),
+      status: readStatus(s.id),
+      chrome: ch,
       prompt,
       repo: info ? { ...info, pinned: choice.pinned, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
@@ -163,6 +171,23 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       seq: t?.seq ?? 0,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs } : null,
     });
+  }
+
+  const sub = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(screen|commands|files)$/);
+  if (sub) {
+    const s = sessions.find((x) => x.id === sub[1]);
+    if (!s) return json(res, { error: 'no such session' }, 404);
+    const cwd = s.cwd.replace(/^~/, homedir());
+    if (sub[2] === 'screen') {
+      if (!s.paneId) return json(res, { error: 'no tmux pane' }, 409);
+      const scr = screenHtml(s.paneId);
+      if (!scr) return json(res, { error: 'pane gone' }, 404);
+      scr.chrome.input.text = redact(scr.chrome.input.text);
+      return json(res, { ...scr, pane: s.paneId, tmux: s.tmuxSession });
+    }
+    if (sub[2] === 'commands') return json(res, { commands: commandsFor(cwd, repoChoice(s).dir) });
+    filesFor(url.searchParams.get('q') ?? '', cwd, repoChoice(s).dir).then((files) => json(res, { files })).catch(() => json(res, { files: [] }));
+    return;
   }
 
   if (path === '/api/projects') {
@@ -224,7 +249,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
@@ -233,8 +258,18 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       if (m[2] === 'send') {
         const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
         if (!text.trim()) return json(res, { error: 'empty message' }, 400);
-        await sendText(s.paneId, text);
-        log(`send ${s.agent} (${s.tmuxSession} ${s.paneId}) ${text.length} chars`);
+        // Look at Claude Code's input box before typing into it.
+        const ch = chrome(s.paneId);
+        if (ch?.picker) return json(res, { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then send.`, code: 'picker' }, 409);
+        if (ch?.input.text && !body.clear) return json(res, { error: 'The terminal\'s input box already has text in it.', code: 'box-has-text', boxText: redact(ch.input.text) }, 409);
+        await sendText(s.paneId, text, {
+          clearLines: ch?.input.text && body.clear ? ch.input.text.split('\n').length : 0,
+          leaveShell: !!ch?.input.shell && !text.startsWith('!'),
+        });
+        log(`send ${s.agent} (${s.tmuxSession} ${s.paneId}) ${text.length} chars${body.clear ? ' (cleared box)' : ''}`);
+      } else if (m[2] === 'keys') {
+        sendRaw(s.paneId, body.keys);
+        log(`keys x${Array.isArray(body.keys) ? body.keys.length : 0} -> ${s.agent} (${s.tmuxSession} ${s.paneId})`);
       } else {
         sendKey(s.paneId, String(body.key ?? ''));
         log(`key ${String(body.key)} -> ${s.agent} (${s.tmuxSession} ${s.paneId})`);

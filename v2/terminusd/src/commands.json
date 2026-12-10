@@ -1,0 +1,529 @@
+{
+"harvested": "2026-12-10 from Claude Code 2.1.341 on the Mini",
+"commands": [
+{
+"name": "claude-api",
+"desc": "Build and debug apps that use the Claude API"
+},
+{
+"name": "loop",
+"desc": "Repeat a prompt or command on an interval (e.g. /loop 5m /foo)"
+},
+{
+"name": "skill-creator",
+"desc": "Create new skills, modify and improve existing skills, and measure skill performance. Use when…"
+},
+{
+"name": "dataviz",
+"desc": "Chart and dashboard design guidance"
+},
+{
+"name": "artifact-capabilities",
+"desc": "Runtime capabilities for published Artifacts"
+},
+{
+"name": "access",
+"desc": "View the verification programs your account is in"
+},
+{
+"name": "add-dir",
+"desc": "Add a working directory"
+},
+{
+"name": "advisor",
+"desc": "Let Claude consult a stronger model at key moments"
+},
+{
+"name": "artifacts",
+"desc": "Browse your published and shared artifacts"
+},
+{
+"name": "auto-mode-setup",
+"desc": "Teach auto mode about your environment"
+},
+{
+"name": "autocompact",
+"desc": "Set how full the context gets before auto-summarizing"
+},
+{
+"name": "autofix-pr",
+"desc": "Monitor and autofix any issues with the current PR"
+},
+{
+"name": "background",
+"desc": "Send this session to the background and free the terminal"
+},
+{
+"name": "branch",
+"desc": "Create a branch of the current conversation at this point"
+},
+{
+"name": "btw",
+"desc": "Ask a side question without interrupting Claude"
+},
+{
+"name": "bug",
+"desc": "Report a bug or share your session"
+},
+{
+"name": "cd",
+"desc": "Move this session to a new working directory"
+},
+{
+"name": "chrome",
+"desc": "Open Claude in Chrome settings"
+},
+{
+"name": "clear",
+"desc": "Start a new session with empty context; loops carry over, and the old one stays in /resume"
+},
+{
+"name": "color",
+"desc": "Set the prompt bar color for this session"
+},
+{
+"name": "compact",
+"desc": "Free up context by summarizing the conversation so far"
+},
+{
+"name": "config",
+"desc": "Open settings"
+},
+{
+"name": "context",
+"desc": "Show what fills the context"
+},
+{
+"name": "copy",
+"desc": "Copy the last response to clipboard (/copy 2 for the one before)"
+},
+{
+"name": "design-login",
+"desc": "Authorize design-system access for /design-sync with your claude.ai account"
+},
+{
+"name": "desktop",
+"desc": "Continue the current session in Claude Desktop"
+},
+{
+"name": "diff",
+"desc": "Toggle the diff panel showing uncommitted changes"
+},
+{
+"name": "effort",
+"desc": "Set the model's effort level"
+},
+{
+"name": "exit",
+"desc": "Exit the CLI"
+},
+{
+"name": "export",
+"desc": "Export this session to a file or clipboard"
+},
+{
+"name": "fast",
+"desc": "Toggle fast mode (Fable 5.2)"
+},
+{
+"name": "feedback",
+"desc": "Send feedback to Anthropic or report a bug"
+},
+{
+"name": "focus",
+"desc": "Toggle focus view: just your prompt, summary, and response"
+},
+{
+"name": "fork",
+"desc": "Copy this conversation into a new background session and keep working here"
+},
+{
+"name": "goal",
+"desc": "Set a goal Claude checks before stopping"
+},
+{
+"name": "help",
+"desc": "Show help and available commands"
+},
+{
+"name": "hooks",
+"desc": "View hook configurations for tool events"
+},
+{
+"name": "ide",
+"desc": "Manage IDE integrations and show status"
+},
+{
+"name": "import",
+"desc": "Import config from another AI coding agent"
+},
+{
+"name": "install-github-app",
+"desc": "Set up Claude GitHub Actions for a repository"
+},
+{
+"name": "install-slack-app",
+"desc": "Install the Claude Slack app"
+},
+{
+"name": "keybindings",
+"desc": "Open your keyboard shortcuts file"
+},
+{
+"name": "list-agents",
+"desc": "List subagents, teammates, and other Claude sessions you can message"
+},
+{
+"name": "login",
+"desc": "Sign in with your Anthropic account"
+},
+{
+"name": "logout",
+"desc": "Sign out from your Anthropic account"
+},
+{
+"name": "mcp",
+"desc": "Manage MCP servers"
+},
+{
+"name": "memory",
+"desc": "Edit CLAUDE.md files and memory settings"
+},
+{
+"name": "mobile",
+"desc": "Show QR code to download the Claude mobile app"
+},
+{
+"name": "model",
+"desc": "Switch model (currently Fable 5.2)"
+},
+{
+"name": "output-style",
+"desc": "List output styles or switch to one"
+},
+{
+"name": "passes",
+"desc": "Share a free week of Claude Code with friends and earn usage credits"
+},
+{
+"name": "permissions",
+"desc": "Manage allow and deny tool permission rules"
+},
+{
+"name": "plan",
+"desc": "Turn on plan mode or view the plan"
+},
+{
+"name": "plugin",
+"desc": "Manage Claude Code plugins"
+},
+{
+"name": "powerup",
+"desc": "Learn Claude Code features in short lessons"
+},
+{
+"name": "privacy-settings",
+"desc": "View and update your privacy settings"
+},
+{
+"name": "radio",
+"desc": "Listen to Claude FM lo-fi radio"
+},
+{
+"name": "rate-limit-options",
+"desc": "Manage usage limits and upgrade options"
+},
+{
+"name": "recap",
+"desc": "Generate a one-line session recap now"
+},
+{
+"name": "release-notes",
+"desc": "View release notes"
+},
+{
+"name": "reload-plugins",
+"desc": "Activate pending plugin changes in the current session"
+},
+{
+"name": "reload-skills",
+"desc": "Pick up skills added or changed on disk during this session"
+},
+{
+"name": "remote-env",
+"desc": "Choose the default environment for cloud agents"
+},
+{
+"name": "rename",
+"desc": "Rename the current conversation"
+},
+{
+"name": "restart",
+"desc": "Restart Claude Code and keep this session"
+},
+{
+"name": "resume",
+"desc": "Resume a previous session"
+},
+{
+"name": "rewind",
+"desc": "Restore earlier code, conversation, or both"
+},
+{
+"name": "sandbox",
+"desc": "◯ sandbox disabled (⏎ to configure)"
+},
+{
+"name": "scroll-speed",
+"desc": "Adjust mouse wheel scroll speed"
+},
+{
+"name": "skill-doctor",
+"desc": "Show which loaded skills are unused and costing context"
+},
+{
+"name": "skills",
+"desc": "List available skills"
+},
+{
+"name": "status",
+"desc": "Show version, account, model, MCP servers, and setup warnings"
+},
+{
+"name": "stickers",
+"desc": "Check Claude Code sticker availability"
+},
+{
+"name": "subtask",
+"desc": "Send a subagent off with your full context; its result comes back here"
+},
+{
+"name": "tasks",
+"desc": "View and manage this session's background work"
+},
+{
+"name": "teleport",
+"desc": "Resume a cloud session here"
+},
+{
+"name": "terminal-setup",
+"desc": "Set up Shift+Enter for newlines"
+},
+{
+"name": "theme",
+"desc": "Change the theme"
+},
+{
+"name": "tui",
+"desc": "Set the terminal UI renderer (classic | fullscreen)"
+},
+{
+"name": "ultrareview",
+"desc": "3 free left · Start a cloud agent that finds and verifies bugs in your branch (~5-15 min,…"
+},
+{
+"name": "upgrade",
+"desc": "Upgrade your plan for higher rate limits and more Opus"
+},
+{
+"name": "usage",
+"desc": "Show session cost, plan usage, and activity stats"
+},
+{
+"name": "usage-credits",
+"desc": "Configure usage credits or request them from your admin when you hit a limit"
+},
+{
+"name": "voice",
+"desc": "Toggle voice mode"
+},
+{
+"name": "web-setup",
+"desc": "Set up cloud sessions with your GitHub account"
+},
+{
+"name": "workflows",
+"desc": "Browse running and completed workflows"
+},
+{
+"name": "anthropic-skills:computer-use",
+"desc": "Read this skill before the first step of any request to do something in an app on the person's…"
+},
+{
+"name": "anthropic-skills:deep-research",
+"desc": "Use this skill when the user's prompt requires (1) researching a topic across multiple…"
+},
+{
+"name": "built-in-browser",
+"desc": "Read this skill before the first step that uses the built-in browser, the browser pane inside…"
+},
+{
+"name": "chrome-browser",
+"desc": "Read this skill before the first step that uses Claude in Chrome, the browser extension whose…"
+},
+{
+"name": "docs",
+"desc": "docs (editable docs people share and comment on; the default for any document, named as a doc…"
+},
+{
+"name": "docx",
+"desc": "Use this skill whenever the user wants to create, read, edit, or manipulate Word documents…"
+},
+{
+"name": "google-workspace",
+"desc": "Read this before the first Google Drive, Docs, Sheets or Slides connector call whenever the…"
+},
+{
+"name": "import-memory",
+"desc": "Import a memory export from another AI assistant into Claude's memory — conversationally,"
+},
+{
+"name": "morning",
+"desc": "Render the user's morning brief as a styled HTML artifact, or set it up as a recurring weekday…"
+},
+{
+"name": "pdf",
+"desc": "Use this skill whenever the user wants to do anything with PDF files. This includes reading or"
+},
+{
+"name": "pptx",
+"desc": "Use this skill any time a .pptx or .potx file is involved in any way — as input, output, or…"
+},
+{
+"name": "xlsx",
+"desc": "Use this skill any time a spreadsheet file is the primary input or output. This means any task…"
+},
+{
+"name": "artifact-diagramming",
+"desc": "Diagramming guidance for Artifacts"
+},
+{
+"name": "batch",
+"desc": "Plan a large change; background agents each open a PR"
+},
+{
+"name": "claude-approvals",
+"desc": "Edit, explain, or tune a Claude Approvals policy file or classifier"
+},
+{
+"name": "claude.ai Notion:make-this-a-notion-database (MCP)",
+"desc": "Turn the current work into a trackable Notion database."
+},
+{
+"name": "code-review",
+"desc": "3 free /ultrareview · Review the current diff or a PR for bugs"
+},
+{
+"name": "cowork-plugin-management:cowork-plugin-customizer",
+"desc": "Customize a Claude Code plugin for a specific organization's tools and workflows. Use when:"
+},
+{
+"name": "cowork-plugin-management:create-cowork-plugin",
+"desc": "Guide users through creating a new plugin from scratch in a cowork session. Use when users want…"
+},
+{
+"name": "debug",
+"desc": "Turn on debug logging and investigate problems"
+},
+{
+"name": "deep-research",
+"desc": "[dynamic workflow] Deep research harness — fan-out web searches, fetch sources, adversarially…"
+},
+{
+"name": "design",
+"desc": "Make a new Design artifact from a brief"
+},
+{
+"name": "design-sync",
+"desc": "Sync your design system to Claude Design"
+},
+{
+"name": "doctor",
+"desc": "Health-check your setup and fix issues: installation, unused extensions, duplicated or bloated"
+},
+{
+"name": "fewer-permission-prompts",
+"desc": "Pre-approve safe read-only commands based on your usage"
+},
+{
+"name": "init",
+"desc": "Initialize a new CLAUDE.md file with codebase documentation"
+},
+{
+"name": "insights",
+"desc": "Generate a report analyzing your Claude Code sessions"
+},
+{
+"name": "linkedin-voice-rubric:linkedin-voice-rubric",
+"desc": "Erika's writing style guide for LinkedIn posts - voice, structure, and signature moves…"
+},
+{
+"name": "plugin-authoring",
+"desc": "Write a mod: a live pane, view or behaviour change in Claude Code"
+},
+{
+"name": "red-team:red-team",
+"desc": "A skill when I ask for a Red Team analysis. (claude.ai sync)"
+},
+{
+"name": "run",
+"desc": "Launch this project’s app to see your change working"
+},
+{
+"name": "run-skill-generator",
+"desc": "Create a skill that knows how to run this project’s app"
+},
+{
+"name": "schedule",
+"desc": "Create and manage scheduled tasks that run in the cloud"
+},
+{
+"name": "security-review",
+"desc": "Complete a security review of the pending changes on the current branch"
+},
+{
+"name": "send-to-project",
+"desc": "Send this session's work to a Claude Project"
+},
+{
+"name": "ship",
+"desc": "Open a pull request if there is none (on GitHub), review your change, then watch it"
+},
+{
+"name": "simplify",
+"desc": "Clean up the changed code without changing behavior"
+},
+{
+"name": "slides",
+"desc": "Make a new Slides deck artifact from a brief"
+},
+{
+"name": "statusline",
+"desc": "Set up the status line"
+},
+{
+"name": "steward",
+"desc": "Watch your open pull request in this session and fix what comes up"
+},
+{
+"name": "team-onboarding",
+"desc": "Help teammates ramp on Claude Code with a guide from your usage"
+},
+{
+"name": "update-config",
+"desc": "Change settings: hooks, permissions, environment variables"
+},
+{
+"name": "verify",
+"desc": "Try your change and report if it works"
+},
+{
+"name": "whiteboard",
+"desc": "Make a new Whiteboard artifact from a brief"
+},
+{
+"name": "workflow-authoring",
+"desc": "Load the reference for writing Workflow tool scripts"
+}
+]
+}

@@ -37,8 +37,12 @@ function paneOk(pane: string) {
  */
 const CHUNK = 96;      // characters per send-keys call
 const GAP_MS = 14;     // pause between pieces
-export async function sendText(pane: string, text: string) {
+export async function sendText(pane: string, text: string, prep: { clearLines?: number; leaveShell?: boolean } = {}) {
   paneOk(pane);
+  // Empty Claude Code's own input box first when asked (text someone typed in a terminal), one line at a time.
+  for (let i = 0; i < (prep.clearLines ?? 0); i++) { tmux(['send-keys', '-t', pane, 'C-e']); tmux(['send-keys', '-t', pane, 'C-u']); tmux(['send-keys', '-t', pane, 'BSpace']); await sleep(40); }
+  // An empty box left in shell mode ("!") would run the message as a shell command. Backspace leaves it.
+  if (prep.leaveShell) { tmux(['send-keys', '-t', pane, 'BSpace']); await sleep(120); }
   const lines = text.replace(/\s+$/, '').split('\n');
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -53,15 +57,33 @@ export async function sendText(pane: string, text: string) {
       await sleep(60);
     }
   }
+  // An @file near the end leaves Claude Code's file picker open, and Enter would pick (and rewrite the
+  // path) instead of sending. A trailing space closes the picker. Quoted paths have spaces, so any @ counts.
+  if (/(^|\s)@/.test(lines[lines.length - 1])) { tmux(['send-keys', '-t', pane, '-l', ' ']); await sleep(150); }
   await sleep(250); // let Claude Code settle before Enter
   tmux(['send-keys', '-t', pane, 'Enter']);
 }
 
-const KEYS = new Set(['Escape', 'Enter', 'Up', 'Down', 'Tab', 'BTab', '1', '2', '3', '4', '5', '6', '7', '8', '9']);
+// Named keys the app may press. Ctrl+letters cover Claude Code's shortcuts (ctrl+o transcript,
+// ctrl+t tasks, ctrl+r history, ctrl+u clear line ...); ctrl+z (suspend) is left out on purpose.
+const KEYS = new Set(['Escape', 'Enter', 'Up', 'Down', 'Left', 'Right', 'Tab', 'BTab', 'BSpace', 'DC', 'Home', 'End', 'PPage', 'NPage', 'Space',
+  '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'M-p', 'M-o', 'M-t', 'M-Enter', 'S-Enter',
+  ...'abcdefghijklmnopqrstuvwxy'.split('').map((c) => `C-${c}`)]);
 export function sendKey(pane: string, key: string) {
   if (!KEYS.has(key)) throw new Error('key not allowed');
   paneOk(pane);
   tmux(['send-keys', '-t', pane, key]);
+}
+
+/** The Terminal drawer: a short run of keystrokes, typed as-is (no Enter added). */
+export function sendRaw(pane: string, keys: { k?: string; t?: string }[]) {
+  if (!Array.isArray(keys) || keys.length > 200) throw new Error('bad keys');
+  for (const x of keys) if (x.k !== undefined && !KEYS.has(String(x.k))) throw new Error(`key not allowed: ${x.k}`);
+  paneOk(pane);
+  for (const x of keys) {
+    if (x.k !== undefined) tmux(['send-keys', '-t', pane, String(x.k)]);
+    else if (x.t) tmux(['send-keys', '-t', pane, '-l', String(x.t).slice(0, 2000)]);
+  }
 }
 
 /** The bottom of the pane, for showing a permission or choice prompt. Not stored. */

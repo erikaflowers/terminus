@@ -1,5 +1,5 @@
-// Terminus 2.0, P0 client. Plain JS on purpose: the spike proves the data, and P1 moves to
-// React with Labrador's components. Read-only: nothing here sends anything to a session.
+// Terminus 2.0 client. Plain JS on purpose for now. The composer (input, status bar, palette,
+// Terminal drawer) lives in composer.js; everything that types into a session goes through terminusd.
 'use strict';
 
 const BASE = window.BASE || '/';
@@ -113,7 +113,7 @@ function route() {
   const pm = location.hash.match(/^#p=([^&]+)(?:&path=(.*))?$/);
   view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : 'map';
   projRoute = pm ? { name: decodeURIComponent(pm[1]), path: decodeURIComponent(pm[2] || '') } : null;
-  if (current && convo && $('msg')) drafts[current] = $('msg').value;
+  if (current && convo && $('msg')) { drafts[current] = $('msg').value; saveDraftNow(); }
   current = next;
   $('shell').classList.toggle('at-home', !current);
   $('shell').classList.remove('show-inspector');
@@ -132,18 +132,20 @@ async function api(path, body) {
   const opt = body === undefined ? { cache: 'no-store' } : { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: JSON.stringify(body) };
   const r = await fetch(BASE + path, opt);
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(d.error || `${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(d.error || `${r.status}`), { status: r.status, code: d.code, boxText: d.boxText });
   return d;
 }
 
 async function loadHost() {
   try {
     host = await api('api/host');
+    setOnline(true);
+    if (!loadHost.swept) { loadHost.swept = true; Drafts.sweep(new Set(host.sessions.map((s) => s.id))); }
     providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
     renderNav();
     if (view === 'map') { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
-  } catch (e) { $('host').textContent = 'host unreachable'; }
+  } catch (e) { $('host').textContent = 'host unreachable'; if (!e.status) setOnline(false); }
 }
 
 let convoBusy = false;
@@ -155,13 +157,24 @@ async function loadConvo() {
     const d = await api(`api/session/${c.id}?since=${c.seq}`);
     if (convo !== c) return;
     c.session = d.session; c.meta = d.meta; c.prompt = d.prompt || null; c.repo = d.repo || null; providers = d.providers || providers;
+    c.status = d.status || null; c.chrome = d.chrome || null; setOnline(true);
     const fresh = d.events.filter((e) => e.n > c.seq);
     if (!c.loaded) { c.oldest = fresh.length ? fresh[0].n : d.seq + 1; c.first = d.first; }
     appendEvents(fresh, !c.loaded);
     c.seq = Math.max(c.seq, d.seq);
     c.loaded = true;
-    renderTop(); renderInspector(); renderPrompt(); renderPending();
+    renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus();
   } catch (e) {
+    if (!e.status) setOnline(false);
+    // /clear (or /resume) gives the same Claude Code a new session id: follow it in the same pane.
+    const pane = c.session?.pane;
+    const next = e.status === 404 && pane && host?.sessions.find((x) => x.pane === pane && x.id !== c.id);
+    if (next && convo === c) {
+      const text = $('msg')?.value; if (text) Drafts.set(next.id, text);
+      Drafts.set(c.id, '');
+      location.hash = 's=' + next.id;
+      return;
+    }
     if (e.status === 404 && convo === c) {
       c.ended = true;
       $('chat').insertAdjacentHTML('beforeend', '<div class="divider">This session has ended.</div>');
@@ -292,53 +305,35 @@ function buildConvoShell() {
     <div class="convo">
       <div class="scroll" id="scroll"><div class="chat" id="chat"><p class="empty" id="loading">Loading conversation…</p></div></div>
       <button class="jump" id="jump" hidden>↓ New messages</button>
-      <div class="composer-wrap">
-        <div id="prompt"></div>
-        <div id="pending-note" class="pending-note" hidden></div>
-        <form class="composer" id="composer">
-          <textarea id="msg" rows="1" placeholder="Message ${esc(s?.agent ?? 'the agent')}…" autocomplete="off"></textarea>
-          <button type="button" class="btn ghost" id="stop" title="Interrupt (Esc)">Stop</button>
-          <button type="submit" class="btn" id="send">Send</button>
-        </form>
-        <div class="composer-hint" id="hint"></div>
-      </div>
+      ${composerHTML(s)}
     </div>`;
   const sc = $('scroll');
   sc.addEventListener('scroll', () => { if (atBottom()) $('jump').hidden = true; if (sc.scrollTop < 80) loadEarlier(); });
   $('jump').onclick = () => toBottom(true);
-  const ta = $('msg');
-  ta.value = drafts[current] || '';
-  autosize();
-  ta.addEventListener('input', autosize);
-  ta.addEventListener('keydown', (e) => {
-    const touch = matchMedia('(pointer: coarse)').matches;
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); submit(); }
-    else if (e.key === 'ArrowUp' && !ta.value && history.length) { e.preventDefault(); ta.value = history[history.length - 1]; autosize(); }
-    else if (e.key === 'Escape' && !ta.value) { e.preventDefault(); key('Escape'); }
-  });
-  $('composer').onsubmit = (e) => { e.preventDefault(); submit(); };
-  $('stop').onclick = () => key('Escape');
-  $('hint').textContent = matchMedia('(pointer: coarse)').matches ? '' : 'Enter sends · Shift+Enter new line · Esc (empty box) interrupts · goes to the same tmux pane Terminus 1 shows';
+  bindComposer();
 }
 
 function autosize() { const ta = $('msg'); if (!ta) return; ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 240) + 'px'; }
 const atBottom = () => { const sc = $('scroll'); return !sc || sc.scrollHeight - sc.scrollTop - sc.clientHeight < 120; };
 function toBottom(smooth) { const sc = $('scroll'); if (sc) sc.scrollTo({ top: sc.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }); $('jump') && ($('jump').hidden = true); }
 
-async function submit() {
+async function submit(clear) {
   const ta = $('msg');
   const text = ta.value;
   if (!text.trim() || !convo) return;
   const c = convo;
+  saveDraftNow(); closePalette();
   $('send').disabled = true;
   try {
-    await api(`api/session/${c.id}/send`, { text });
-    ta.value = ''; drafts[c.id] = ''; autosize();
+    await api(`api/session/${c.id}/send`, clear ? { text, clear: true } : { text });
+    if (ta.value === text) ta.value = '';
+    drafts[c.id] = ''; Drafts.set(c.id, ta.value); autosize();
+    ta.closest('.composer')?.classList.remove('shell');
     if (history[history.length - 1] !== text) { history.push(text); while (history.length > 50) history.shift(); localStorage.setItem('terminus.history', JSON.stringify(history)); }
-    c.pending.push({ text, at: Date.now(), queued: c.session?.state === 'working' });
+    if (!/^\s*[\/!]/.test(text)) c.pending.push({ text, at: Date.now(), queued: c.session?.state === 'working' }); // commands and shell lines don't come back as messages
     renderPending(); toBottom(true);
     setTimeout(loadConvo, 600);
-  } catch (e) { flash(`Not sent: ${e.message}`); }
+  } catch (e) { onSendError(e, text, (cl) => submit(cl)); }
   finally { $('send') && ($('send').disabled = false); ta.focus(); }
 }
 
@@ -394,8 +389,8 @@ function renderPrompt() {
   const body = lines.filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
     .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   el.innerHTML = `<div class="prompt-card"><div class="prompt-head">${esc(convo.session.agent)} is asking</div><pre>${esc(body)}</pre>
-    <div class="prompt-opts">${opts.map((o) => `<button class="btn ${o.n === '1' ? '' : 'ghost'}" data-k="${o.n}">${esc(o.n)}. ${esc(o.label)}</button>`).join('')}<button class="btn ghost" data-k="Escape">Esc</button></div></div>`;
-  for (const b of el.querySelectorAll('button[data-k]')) b.onclick = () => key(b.dataset.k);
+    <div class="prompt-opts">${opts.map((o) => `<button class="btn ${o.n === '1' ? '' : 'ghost'}" data-k="${o.n}">${esc(o.n)}. ${esc(o.label)}</button>`).join('')}<button class="btn ghost" data-k="Escape">Esc</button><button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
+  for (const b of el.querySelectorAll('button[data-k]')) b.onclick = () => (b.dataset.k === 'term' ? openTerm(false) : key(b.dataset.k));
 }
 
 function eventNode(e) {
