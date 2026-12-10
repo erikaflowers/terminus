@@ -30,7 +30,8 @@ export interface Meta {
   lastUser?: string;        // what Allison last said to it
   lastUserAt?: string;
   pending?: { id: string; name: string; input: any }; // a question or plan waiting for her answer
-  sent?: string[];          // files the agent sent her (SendUserFile): the only non-upload files the app may open
+  sent?: string[];
+  queue?: { t: string; text: string; mine: boolean }[]; // Claude Code's queue of messages waiting for the agent          // files the agent sent her (SendUserFile): the only non-upload files the app may open
   touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
@@ -145,6 +146,17 @@ export class Transcript {
     const m = this.meta;
     switch (d.type) {
       case 'ai-title': if (d.aiTitle) m.title = redact(String(d.aiTitle)); return;
+      case 'custom-title': if (d.customTitle) m.title = redact(String(d.customTitle)); return;
+      case 'queue-operation': {
+        // Messages typed while the agent was busy wait in Claude Code's queue until it reads them.
+        const q = (m.queue ??= []);
+        const c = typeof d.content === 'string' ? d.content : '';
+        if (d.operation === 'enqueue') q.push({ t, text: redact(clip(c, 600)), mine: !/^<(task-notification|system-reminder|local-command)/.test(c.trim()) });
+        else if (d.operation === 'dequeue') q.shift();
+        else if (d.operation === 'remove') { const i = q.findIndex((x) => c && c.startsWith(x.text.slice(0, 40))); q.splice(i >= 0 ? i : 0, 1); }
+        if (q.length > 20) q.splice(0, q.length - 20);
+        return;
+      }
       case 'pr-link':
         if (d.prUrl && !m.prs.some((p) => p.url === d.prUrl)) m.prs.push({ url: d.prUrl, number: d.prNumber, repo: d.prRepository });
         return;

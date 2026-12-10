@@ -528,6 +528,7 @@ function composerHTML(s) {
     <div id="conn" class="conn" hidden>Can't reach the host right now. What you type is saved on this device and will be here when it's back.</div>
     <div id="term" class="term" hidden></div>
     <div id="prompt"></div>
+    <div id="queued" class="queued" hidden></div>
     <div id="pending-note" class="pending-note" hidden></div>
     <div id="livebar" class="livebar" hidden></div>
     <div class="composer-box">

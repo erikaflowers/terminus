@@ -383,3 +383,21 @@ export async function rewindCancel(pane: string): Promise<{ ok: boolean }> {
   for (let i = 0; i < 3 && !chrome(pane)?.input.present; i++) { await press(pane, ['Escape']); await sleep(250); }
   return { ok: !!chrome(pane)?.input.present };
 }
+
+/** End a Claude Code session: /exit, wait for it to quit, then close its tmux session if nothing else is in it. */
+export async function endSession(pane: string, pid: number): Promise<{ ok: boolean; closedTmux?: string }> {
+  paneOk(pane);
+  const c = chrome(pane);
+  if (!c?.input.present) throw Object.assign(new Error('A menu is open in its terminal. Close it first.'), { code: 'picker' });
+  await sendText(pane, '/exit', { clearLines: c.input.text ? c.input.text.split('\n').length : 0, leaveShell: c.input.shell });
+  const alive = () => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
+  for (let i = 0; i < 40 && alive(); i++) await sleep(250);
+  if (alive()) return { ok: false };
+  // Only close the tmux session when this was its only pane and it's back at a shell prompt.
+  try {
+    const sess = tmux(['display-message', '-p', '-t', pane, '#{session_name}']).trim();
+    const panes = tmux(['list-panes', '-s', '-t', `=${sess}`, '-F', '#{pane_current_command}']).trim().split('\n');
+    if (panes.length === 1 && /^(-?zsh|-?bash|sh|fish|login)$/.test(panes[0])) { tmux(['kill-session', '-t', `=${sess}`]); return { ok: true, closedTmux: sess }; }
+  } catch { /* already gone */ }
+  return { ok: true };
+}

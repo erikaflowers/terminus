@@ -12,7 +12,7 @@ export interface HookEv { t: number; event: string; sid: string; type?: string; 
 
 const LOG_MAX = 60;
 const log = new Map<string, HookEv[]>();
-export const facts = new Map<string, { notice?: { type: string; text: string; t: number }; bg?: { list: any[]; t: number }; lastEvent?: HookEv }>();
+export const facts = new Map<string, { notice?: { type: string; text: string; t: number }; bg?: { list: any[]; t: number }; lastEvent?: HookEv; tasks?: Map<string, { id: string; text: string; done: boolean }> }>();
 let counter = 0;
 const seenShape = new Set<string>();
 export const feedStats = { received: 0, lastAt: 0, clients: 0 };
@@ -32,7 +32,7 @@ export function ingest(d: any): HookEv | null {
   if (event === 'Stop' || event === 'SubagentStop') { if (Array.isArray(d.background_tasks)) ev.bg = d.background_tasks.slice(0, 20).map((b: any) => ({ id: b?.id ?? b?.task_id, kind: b?.type ?? b?.kind, desc: clip(b?.description ?? b?.command ?? b?.name ?? '', 160), status: b?.status })); }
   if (event === 'SessionStart') ev.type = String(d.source ?? '');
   if (event === 'SessionEnd') ev.type = String(d.reason ?? '');
-  if (event === 'TaskCreated' || event === 'TaskCompleted') ev.text = clip(d.task_subject, 200);
+  if (event === 'TaskCreated' || event === 'TaskCompleted') { ev.text = clip(d.task_subject, 200); ev.type = String(d.task_id ?? ''); }
   if (event === 'PostModelSwitch') ev.text = clip(`${d.from_model ?? ''} → ${d.to_model ?? ''}`, 120);
   const L = log.get(sid) ?? [];
   L.push(ev); if (L.length > LOG_MAX) L.shift();
@@ -43,6 +43,12 @@ export function ingest(d: any): HookEv | null {
   if (['UserPromptSubmit', 'Stop', 'SessionEnd', 'SessionStart'].includes(event)) delete f.notice;
   if (event === 'Stop' && !ev.bg) delete f.bg;
   if (ev.bg) f.bg = { list: ev.bg, t: ev.t };
+  // The checklist, from Claude Code's task hooks (current models use task tools, not TodoWrite).
+  if ((event === 'TaskCreated' || event === 'TaskCompleted') && ev.type) {
+    const T = (f.tasks ??= new Map());
+    T.set(ev.type, { id: ev.type, text: ev.text ?? T.get(ev.type)?.text ?? '', done: event === 'TaskCompleted' });
+    if (T.size > 60) T.delete(T.keys().next().value!);
+  }
   facts.set(sid, f);
   feedStats.received++; feedStats.lastAt = ev.t;
   return ev;

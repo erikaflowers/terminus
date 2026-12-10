@@ -392,6 +392,8 @@ async function submit(clear) {
     pend && (pend.at = Date.now()); // the "hasn't shown up yet" clock starts once it's typed
     renderPending(); toBottom(true);
     setTimeout(loadConvo, 400);
+    // /btw answers appear in an overlay on the terminal only, never in the conversation.
+    if (/^\s*\/btw\b/.test(text)) { openTerm(false); flash('/btw answers show only in the Terminal panel, so it is open.', true); }
   } catch (e) { if (pend) { c.pending = c.pending.filter((p) => p !== pend); renderPending(); } onSendError(e, text, (cl) => submit(cl)); }
   finally { renderSendState(); ta.focus(); }
 }
@@ -434,7 +436,24 @@ function checkLanded(p, arrived) {
   if (h) { h.textContent = `Only part of your message arrived (${got.length} of ${sent.length} characters). Your full text is back in the box; send it again.`; h.classList.add('err'); clearTimeout(flash.t); }
 }
 
+function renderQueued() {
+  const el = $('queued'); if (!el || !convo) return;
+  const q = convo.meta?.queue ?? [];
+  if (!q.length) { el.hidden = true; setHTML(el, ''); return; }
+  el.hidden = false;
+  const busy = Act.busy(convo.id + ':pull');
+  if (setHTML(el, `<div class="q-h"><span>Waiting in Claude Code's queue (${q.length}): it reads ${q.length > 1 ? 'these' : 'this'} when it finishes its step</span><button class="btn sm ghost${Act.cls(convo.id + ':pull')}" id="q-pull" ${busy ? 'disabled' : ''} title="Take queued messages back into the box to edit them">Pull back</button></div>${q.map((x) => `<div class="q-i">${esc(x.text.replace(/\s+/g, ' '))}</div>`).join('')}`)) {
+    $('q-pull').onclick = async () => {
+      const c = convo;
+      if (c.chrome?.input?.text) { flash("The terminal's box has text; clear it first."); return; }
+      try { await act(c.id + ':pull', () => api(`api/session/${c.id}/key`, { key: 'Up' }), { label: 'Pulling back', el: $('q-pull'), settleMs: 4000, settle: () => !!c.chrome?.input?.text || !(c.meta?.queue ?? []).length }); }
+      catch (e) { flash(e.message); }
+    };
+  }
+}
+
 function renderPending() {
+  renderQueued();
   const el = $('pending-note'); if (!el || !convo) return;
   const now = Date.now();
   convo.pending = convo.pending.filter((p) => now - p.at < 120000);
@@ -472,7 +491,8 @@ function renderPrompt() {
     .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const ans = convo.answering, phase = Act.phase(convo.id + ':answer');
   const b = (k, label, primary) => `<button class="btn ${primary ? '' : 'ghost'}${ans === k ? ' is-' + (phase || 'traversing') : ''}" data-k="${k}" ${ans ? 'disabled' : ''}>${label}</button>`;
-  const html = `<div class="prompt-card${ans ? ' answering' : ''}"><div class="prompt-head">${esc(convo.session.agent)} is asking${ans ? `<span class="prompt-state">${phase === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div><pre>${esc(body)}</pre>
+  const peer = /wants to (message|send)|message from|from another session/i.test(body);
+  const html = `<div class="prompt-card${ans ? ' answering' : ''}${peer ? ' urgent' : ''}"><div class="prompt-head">${esc(convo.session.agent)} ${peer ? 'is holding a message from another session (it expires after 5 minutes)' : 'is asking'}${ans ? `<span class="prompt-state">${phase === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div><pre>${esc(body)}</pre>
     <div class="prompt-opts">${opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('')}${b('Escape', 'Esc')}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
   if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
@@ -675,13 +695,15 @@ function renderInspector() {
   }
   const s = convo?.session; const m = convo?.meta;
   if (!s) { el.innerHTML = ''; return; }
-  const todos = m?.todos?.length ? m.todos.map((t) => `<div class="todo ${esc(t.status)}"><span class="box">${t.status === 'completed' ? '✓' : ''}</span><span>${esc(t.text)}</span></div>`).join('') : '<div class="empty">No to-do list in this session yet.</div>';
+  const tasks = m?.todos?.length ? m.todos : (m?.tasks ?? []).map((t) => ({ text: t.text, status: t.done ? 'completed' : 'pending' }));
+  const todos = tasks.length ? tasks.map((t) => `<div class="todo ${esc(t.status)}"><span class="box">${t.status === 'completed' ? '✓' : ''}</span><span>${esc(t.text)}</span></div>`).join('') : '<div class="empty">No checklist in this session yet.</div>';
+  const bg = s.bg?.length ? `<div class="insp-sec"><h3>Running in background <span>${s.bg.length}</span></h3>${s.bg.map((b) => `<div class="bg-row"><span class="m-dot"></span><span>${esc(b.desc || b.kind || 'task')}</span><span class="ts">${esc(b.status || '')}</span></div>`).join('')}<button class="btn sm ghost" data-cmd="/tasks" style="margin-top:6px">Manage in /tasks</button></div>` : '';
   const prs = s.prs.length ? s.prs.slice().reverse().slice(0, 8).map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc((p.repo || '').split('/').pop())} #${esc(p.number ?? '')}</a>`).join('') + (s.prs.length > 8 ? `<div class="empty">and ${s.prs.length - 8} earlier</div>` : '') : '<div class="empty">None</div>';
   const files = m?.files?.length ? m.files.slice(0, 15).map((f) => `<div class="mono" title="${esc(f)}">${esc(f.split('/').slice(-2).join('/'))}</div>`).join('') : '<div class="empty">None yet</div>';
   const links = m?.links?.length ? m.links.slice().reverse().slice(0, 15).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</a>`).join('') : '<div class="empty">None yet</div>';
   const html = repoHTML(convo.repo) + `
     <div class="insp-sec"><h3>Now</h3><div style="font-size:14px">${esc(s.nowDoing || '—')}</div><div class="ts">${esc(STATE_LABEL[s.state])} · last activity ${esc(ago(s.lastAt))}</div></div>
-    ${missionsHTML(convo)}
+    ${missionsHTML(convo)}${bg}
     <div class="insp-sec"><h3>Checklist</h3>${todos}</div>
     <div class="insp-sec"><h3>PRs from this session</h3><div class="list">${prs}</div></div>
     <div class="insp-sec"><h3>Files changed</h3><div class="list">${files}</div></div>
@@ -691,8 +713,9 @@ function renderInspector() {
       <dt>Folder</dt><dd>${esc(s.cwd)}</dd><dt>Branch</dt><dd>${esc(s.branch || '—')}</dd>
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
       <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
-    </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}</div>`;
-  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el);
+    </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}
+    <div class="insp-acts"><button class="btn sm ghost" data-end="1">End session…</button></div></div>`;
+  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el); bindInspActs(el);
     const pd = el.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
 }
 
@@ -718,6 +741,63 @@ async function pastList(el, cwd, onOpen) {
       }, { label: 'Resuming', el: b });
       if (r?.id) { onOpen?.(); location.hash = 's=' + r.id; }
     } catch (e) { b.textContent = 'Resume'; flash('Not resumed: ' + e.message); alert('Not resumed: ' + e.message); }
+  };
+}
+
+function bindInspActs(el) {
+  for (const b of el.querySelectorAll('[data-cmd]')) b.onclick = () => sendCommand(b.dataset.cmd, b);
+  const e = el.querySelector('[data-end]');
+  if (e) e.onclick = () => endSessionFlow(convo?.session, e);
+}
+/** End a session: confirm, /exit, close its tmux session if that was all it held. */
+async function endSessionFlow(s, btn) {
+  if (!s) return;
+  const working = s.state === 'working';
+  if (!confirm(`End ${s.agent}'s session?\n\nThis sends /exit${working ? ' while it is still working (its current step is cut off)' : ''}. The conversation is kept and can be resumed later.`)) return;
+  try {
+    const r = await act(`${s.id}:end`, () => api(`api/session/${s.id}/end`, { force: working }), { label: `Ending ${s.agent}`, el: btn, settleMs: 6000, settle: () => !host?.sessions.some((x) => x.id === s.id) });
+    if (r?.absorbed) return;
+    if (current === s.id) location.hash = '';
+  } catch (e) { alert(`Not ended: ${e.message}`); }
+}
+
+/** Shutdown protocol for several agents at once, with each one's progress. */
+async function openShutdown() {
+  const crew = (host?.sessions ?? []).filter((s) => s.group === 'Crew');
+  const dlg = document.createElement('div');
+  dlg.className = 'modal-backdrop';
+  dlg.innerHTML = `<div class="modal" role="dialog"><div class="modal-head"><h2>Shutdown protocol</h2><button class="icon-btn" data-close>✕</button></div>
+    <p class="muted" style="margin:0 0 10px">Sends "Shutdown protocol." to each one you pick: they commit, push, write their catchup and save lessons. Working agents get it when they finish their current step.</p>
+    <div class="sd-list">${crew.map((s) => `<label class="sd-row" data-sid="${s.id}"><input type="checkbox" ${s.state === 'idle' ? 'checked' : ''}>${avatar(s)}<b>${esc(s.agent)}</b><span class="ts">${esc(STATE_LABEL[s.state])}</span><span class="sd-st"></span></label>`).join('') || '<p class="empty">No crew sessions running.</p>'}</div>
+    <div class="modal-foot"><span class="muted" id="sd-msg"></span><button class="btn" id="sd-go">Send</button></div></div>`;
+  document.body.appendChild(dlg);
+  let watch = null;
+  const close = () => { clearInterval(watch); dlg.remove(); };
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) close(); });
+  dlg.querySelector('#sd-go').onclick = async (ev) => {
+    const rows = [...dlg.querySelectorAll('.sd-row')].filter((r) => r.querySelector('input').checked);
+    if (!rows.length) return nudge(ev.target);
+    ev.target.disabled = true; ev.target.textContent = 'Sending…';
+    const track = {};
+    for (const r of rows) {
+      const sid = r.dataset.sid, st = r.querySelector('.sd-st');
+      r.querySelector('input').disabled = true;
+      try { await act(`${sid}:send`, () => api(`api/session/${sid}/send`, { text: 'Shutdown protocol.' }), { label: 'Shutdown protocol', el: r }); st.textContent = 'sent'; track[sid] = { seenWork: false }; }
+      catch (e) { st.textContent = 'not sent: ' + e.message; st.classList.add('err'); }
+    }
+    ev.target.textContent = 'Sent';
+    // Done = it went to work on it and came back to idle.
+    watch = setInterval(() => {
+      let left = 0;
+      for (const [sid, t] of Object.entries(track)) {
+        const s = host?.sessions.find((x) => x.id === sid), st = dlg.querySelector(`.sd-row[data-sid="${sid}"] .sd-st`);
+        if (!s) { st.textContent = 'session ended'; continue; }
+        if (s.state === 'working') t.seenWork = true;
+        if (t.seenWork && s.state === 'idle') { st.textContent = '✓ done'; st.classList.add('ok'); }
+        else { left++; st.textContent = s.state === 'working' ? 'working on it…' : s.state === 'waiting' ? 'needs you' : 'queued'; }
+      }
+      dlg.querySelector('#sd-msg').textContent = left ? `${left} still going` : 'All done.';
+    }, 1000);
   };
 }
 

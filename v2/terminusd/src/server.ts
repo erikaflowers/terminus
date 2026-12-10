@@ -38,7 +38,7 @@ function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidat
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume } from './actions.ts';
+import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -193,7 +193,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       first: t?.events[0]?.n ?? 0,
       events: t ? t.since(since) : [],
       seq: t?.seq ?? 0,
-      meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs } : null,
+      meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs, queue: (t.meta.queue ?? []).filter((q) => q.mine), tasks: [...(facts.get(s.id)?.tasks?.values() ?? [])] } : null,
       subagents: subagentsOf(s.transcript, true).slice(0, 40),
       activity: eventsOf(s.id).slice(-30),
     });
@@ -364,7 +364,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer|rewind)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer|rewind|end)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
@@ -389,6 +389,13 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Change effort when it's idle.`), { code: 'busy' });
         const r = await setEffort(pane, String(body.effort ?? ''), readStatus(s.id)?.effort);
         log(`effort ${body.effort} (this session) -> ${s.agent} (${s.tmuxSession})`);
+        return r;
+      }
+      if (m[2] === 'end') {
+        if (s.status === 'busy' && !body.force) throw Object.assign(new Error(`${s.agent} is working. Stop it first, or end it anyway.`), { code: 'busy' });
+        const r = await endSession(pane, s.pid);
+        log(`end ${s.agent} (${s.tmuxSession}): ${r.ok ? 'exited' : 'still running'}${r.closedTmux ? ', closed tmux ' + r.closedTmux : ''}`);
+        if (!r.ok) throw Object.assign(new Error(`Sent /exit, but ${s.agent} is still running. Check the Terminal.`), { code: 'end' });
         return r;
       }
       if (m[2] === 'rewind') {
