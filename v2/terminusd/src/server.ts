@@ -93,6 +93,7 @@ import { subagentsOf, subagentEvents } from './subagents.ts';
 import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
 import { pastConversations } from './history.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
+import { portrait, portraitKeys } from './portraits.ts';
 import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
@@ -204,9 +205,16 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     catch { return send(res, 404, 'not found', 'text/plain'); }
   }
 
+  const pm = path.match(/^\/portrait\/([a-z][a-z0-9-]{0,30})\.jpg$/);
+  if (pm) {
+    const b = portrait(pm[1]);
+    if (!b) return send(res, 404, 'not found', 'text/plain');
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+    return res.end(b);
+  }
   if (path === '/api/host') {
     return json(res, {
-      host: HOST, scannedAt, providers: providerStatus,
+      host: HOST, scannedAt, providers: providerStatus, portraits: portraitKeys(),
       sessions: sessions.map((s) => {
         const x: any = summary(s);
         if (s.waiting && s.paneId) { try { x.prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }

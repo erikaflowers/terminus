@@ -19,7 +19,10 @@ function color(key) {
   return `hsl(${h} 38% 42%)`;
 }
 const initial = (name) => esc(String(name || '?').replace(/^[^A-Za-z0-9]+/, '').charAt(0).toUpperCase() || '?');
-const avatar = (s) => `<span class="avatar" style="background:${color(s.agentKey)}">${initial(s.agent)}<span class="dot ${s.state}"></span></span>`;
+// Crew portraits (Matilda/portraits, served small by terminusd) where there is one; else the letter tile.
+const hasFace = (k) => !!k && !!host?.portraits?.includes(k);
+const face = (k) => `<img src="${BASE}portrait/${esc(k)}.jpg" alt="" loading="lazy" decoding="async">`;
+const avatar = (s) => `<span class="avatar${hasFace(s.agentKey) ? ' photo' : ''}" style="background:${color(s.agentKey)}">${hasFace(s.agentKey) ? face(s.agentKey) : initial(s.agent)}<span class="dot ${s.state}"></span></span>`;
 const STATE_LABEL = { working: 'Working', waiting: 'Needs you', idle: 'Idle' };
 
 function ago(iso) {
@@ -1114,7 +1117,7 @@ async function openLauncher(opts = {}) {
   dlg.className = 'modal-backdrop';
   dlg.innerHTML = `<div class="modal" role="dialog" aria-label="New session">
     <div class="modal-head"><h2>New session</h2><button class="icon-btn" data-close aria-label="Close">✕</button></div>
-    <div class="agent-grid">${agents.map((a) => `<button class="agent-pick" data-key="${esc(a.key)}" style="--c:${color(a.key)}"><span class="avatar" style="background:${color(a.key)}">${initial(a.name)}</span><span>${esc(a.name)}</span>${a.running ? '<span class="run">running</span>' : ''}</button>`).join('')}</div>
+    <div class="agent-grid">${agents.map((a) => `<button class="agent-pick" data-key="${esc(a.key)}" style="--c:${color(a.key)}"><span class="avatar${hasFace(a.key) ? ' photo' : ''}" style="background:${color(a.key)}">${hasFace(a.key) ? face(a.key) : initial(a.name)}</span><span>${esc(a.name)}</span>${a.running ? '<span class="run">running</span>' : ''}</button>`).join('')}</div>
     ${opts.repoDir ? `<div class="field">Repo <span class="muted">${esc(opts.repoDir.replace(/^\/Users\/[^/]+/, '~'))}</span></div>` : ''}
     <label class="field">Project <span class="muted">(optional: starts a second copy, e.g. "newsite" makes lee-newsite)</span><input id="proj" placeholder="leave empty for the agent's main session" autocomplete="off" autocapitalize="none" value="${esc(opts.repoName ? opts.repoName.toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 30) : '')}"></label>
     ${opts.repoDir ? `<label class="field" style="margin-top:12px">First message <span class="muted">(sent once Claude Code is up; clear it to send nothing)</span><textarea id="first" rows="3">We're working in ${esc(opts.repoDir.replace(/^\/Users\/[^/]+/, '~'))} today. Read its CLAUDE.md and README if it has them, then give me a short status of where it stands and wait for instructions.</textarea></label>` : ''}
