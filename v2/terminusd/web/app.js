@@ -56,20 +56,21 @@ function urlLink(u, label) {
 }
 const PROJ_RE = /^(?:~|\/Users\/[^/]+)\/claude projects\/([^/]+)(?:\/(.*?))?\/?$/;
 function pathTarget(raw) {
+  const line = raw.trim().match(/:(\d+)(?::\d+)?$/)?.[1] ?? '';
   const p = raw.trim().replace(/:\d+(?::\d+)?$/, '');
   let m = p.match(PROJ_RE);
-  if (m) return { proj: m[1], rel: m[2] || '' };
+  if (m) return { proj: m[1], rel: m[2] || '', line };
   // Repo-relative (only in backticks): needs a slash and a file extension or a trailing slash, no spaces.
   if (convo?.repo?.dir && /^(?:\.\/)?[\w@.-]+(?:\/[\w@.-]+)+\/?$/.test(p) && /\.[a-z0-9]{1,6}$|\/$/i.test(p) && !p.startsWith('/')) {
     const top = convo.repo.dir.match(/\/claude projects\/([^/]+)/)?.[1];
-    if (top) return { proj: top, rel: p.replace(/^\.\//, '').replace(/\/$/, '') };
+    if (top) return { proj: top, rel: p.replace(/^\.\//, '').replace(/\/$/, ''), line };
   }
   return null;
 }
 function pathLink(raw, html) {
   const t = pathTarget(raw);
   if (!t) return null;
-  return `<a href="#" class="path-link" data-proj="${esc(t.proj)}" data-rel="${esc(t.rel)}" title="Open in Files${/\.md$/i.test(t.rel) ? ' (viewer)' : ''}">${html}</a>`;
+  return `<a href="#" class="path-link" data-proj="${esc(t.proj)}" data-rel="${esc(t.rel)}" data-line="${esc(t.line)}" title="Open beside the chat">${html}</a>`;
 }
 function inline(s) {
   const keep = [];
@@ -883,7 +884,7 @@ function renderInspector() {
   const todos = tasks.length ? tasks.map((t) => `<div class="todo ${esc(t.status)}"><span class="box">${t.status === 'completed' ? '✓' : ''}</span><span>${esc(t.text)}</span></div>`).join('') : '<div class="empty">No checklist in this session yet.</div>';
   const bg = s.bg?.length ? `<div class="insp-sec"><h3>Running in background <span>${s.bg.length}</span></h3>${s.bg.map((b) => `<div class="bg-row"><span class="m-dot"></span><span>${esc(b.desc || b.kind || 'task')}</span><span class="ts">${esc(b.status || '')}</span></div>`).join('')}<button class="btn sm ghost" data-cmd="/tasks" style="margin-top:6px">Manage in /tasks</button></div>` : '';
   const prs = s.prs.length ? s.prs.slice().reverse().slice(0, 8).map((p) => `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc((p.repo || '').split('/').pop())} #${esc(p.number ?? '')}</a>`).join('') + (s.prs.length > 8 ? `<div class="empty">and ${s.prs.length - 8} earlier</div>` : '') : '<div class="empty">None</div>';
-  const files = m?.files?.length ? m.files.slice(0, 15).map((f) => `<div class="mono" title="${esc(f)}">${esc(f.split('/').slice(-2).join('/'))}</div>`).join('') : '<div class="empty">None yet</div>';
+  const files = m?.files?.length ? m.files.slice(0, 15).map((f) => `<div class="mono" title="${esc(f)}">${pathLink(f, esc(f.split('/').slice(-2).join('/'))) ?? esc(f.split('/').slice(-2).join('/'))}</div>`).join('') : '<div class="empty">None yet</div>';
   const links = m?.links?.length ? m.links.slice().reverse().slice(0, 15).map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="${esc(u)}">${esc(u.replace(/^https?:\/\//, ''))}</a>`).join('') : '<div class="empty">None yet</div>';
   const html = repoHTML(convo.repo) + `
     <div class="insp-sec"><h3>Now</h3><div style="font-size:14px">${esc(s.nowDoing || '—')}</div><div class="ts">${esc(STATE_LABEL[s.state])} · last activity ${esc(ago(s.lastAt))}</div></div>
@@ -1068,12 +1069,13 @@ document.addEventListener('click', async (e) => {
   let rel = a.dataset.rel, isDir = !/\.[a-z0-9]{1,6}$/i.test(rel.split('/').pop() || '');
   try { const r = await api(`api/locate?proj=${encodeURIComponent(proj)}&rel=${encodeURIComponent(rel)}`); rel = r.rel; isDir = r.dir; }
   catch { alert(`Couldn't find ${rel} in ${proj}.`); return; }
-  if (!isDir && /\.md$/i.test(rel)) { openDoc('~/claude projects/' + proj, rel); return; }
+  if (!isDir) { openPane('~/claude projects/' + proj, rel, a.dataset.line); return; }
   const dir = isDir ? rel : rel.split('/').slice(0, -1).join('/');
   fileHL = isDir ? null : rel.split('/').pop();
   location.hash = `p=${encodeURIComponent(proj)}${dir ? '&path=' + encodeURIComponent(dir) : ''}`;
 });
-async function openDoc(dir, path) {
+async function openDoc(dir, path) { return openPane(dir.replace(/^\/Users\/[^/]+/, '~'), path); }
+async function openDocModal(dir, path) {
   let d;
   try { d = await api(`api/doc?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(path)}`); } catch (e) { alert('Could not open: ' + e.message); return; }
   showDoc(path, d.text);
@@ -1151,14 +1153,14 @@ async function renderProject() {
     const meta = `<span class="ts">${e.size != null ? esc(e.size > 1048576 ? (e.size / 1048576).toFixed(1) + ' MB' : e.size > 1024 ? Math.round(e.size / 1024) + ' KB' : e.size + ' B') : ''} ${e.mtime ? esc(ago(new Date(e.mtime).toISOString())) : ''}</span>`;
     if (e.dir) return `<a class="entry dir" href="#p=${encodeURIComponent(name)}&path=${encodeURIComponent(rel)}"><span class="ico">📁</span><span class="nm">${esc(e.name)}</span>${st}${meta}</a>`;
     if (e.md) return `<a class="entry md" href="#" data-doc="${esc(rel)}"><span class="ico">📄</span><span class="nm">${esc(e.name)}</span>${st}${meta}</a>`;
-    return `<div class="entry"><span class="ico">·</span><span class="nm">${esc(e.name)}</span>${st}${meta}</div>`;
+    return `<a class="entry" href="#" data-doc="${esc(rel)}"><span class="ico">·</span><span class="nm">${esc(e.name)}</span>${st}${meta}</a>`;
   }).join('');
   const agents = d.sessions.length ? d.sessions.map(card).join('') : `<div class="empty">No agent is working in ${esc(name)} right now.</div>`;
   $('center').innerHTML = `<div class="map">
     <h2>Agents in this project</h2><div class="cards">${agents}</div>
     <h2>Files</h2><div class="crumbs">${crumbs}</div>
     <div class="files">${up}${entries || '<div class="empty">Empty folder.</div>'}</div>
-    <p class="ts" style="margin-top:8px">Markdown files open here. Other files are listed by name only.</p></div>`;
+    <p class="ts" style="margin-top:8px">Files open beside this list. Markdown can be edited; everything else is read-only.</p></div>`;
   for (const a of document.querySelectorAll('.files a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); };
   if (fileHL) { const hit = [...document.querySelectorAll('.files .entry .nm')].find((x) => x.textContent === fileHL); fileHL = null; if (hit) { hit.closest('.entry').classList.add('hl'); hit.scrollIntoView({ block: 'center' }); } }
   if (r) { const el = $('inspector'); el.innerHTML = '<div id="pad"></div>' + repoHTML({ ...r, candidates: [], pinned: false }).replace(/<select[\s\S]*?<\/select>/, ''); el.dataset.html = ''; mountPad(el.querySelector('#pad'), r); for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); }; }

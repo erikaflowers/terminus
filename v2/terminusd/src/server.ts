@@ -67,8 +67,22 @@ async function projectNamed(q: string): Promise<string | null> {
   return hit?.dir ?? null;
 }
 
-/** What the agent is told, once per prompt, when this chat's focus is locked. Empty when it's on Auto. */
+// The file Allison has open beside a chat (the document pane heartbeats every minute while it's open).
+const viewing = new Map<string, { dir: string; path: string; editing: boolean; saved?: string; at: number }>();
+function viewingNote(s: ClaudeSession): string {
+  const w = viewing.get(chatKey(s));
+  if (!w || Date.now() - w.at > 3 * 60000) return '';
+  const where = `${w.dir.replace(homedir(), '~')}/${w.path}`;
+  return `Terminus document pane: Allison has ${where} open beside this chat${w.editing ? ', in edit mode' : ''}${w.saved ? ` (she last saved her own edits at ${w.saved})` : ''}. "This doc" or "the file" means it. If you change the file she sees your edit live; re-read it before editing, since she may have changed it.`;
+}
+
+/** What the agent is told with each prompt: the locked focus (nothing on Auto) and any open document. */
 function focusNote(s: ClaudeSession): string {
+  const v = viewingNote(s);
+  const f = lockNote(s);
+  return [f, v].filter(Boolean).join('\n');
+}
+function lockNote(s: ClaudeSession): string {
   const c = repoChoice(s);
   const key = chatKey(s);
   if (!c.pinned || !c.dir) { if (store.told[key]) { delete store.told[key]; saveState(); } return ''; }
@@ -95,6 +109,7 @@ import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
 import { pastConversations } from './history.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
 import { portrait, portraitKeys } from './portraits.ts';
+import { readFile, saveFile } from './files.ts';
 import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
@@ -175,7 +190,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
@@ -358,6 +373,12 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  if (path === '/api/file') {
+    const dir = projectDirOf(url.searchParams.get('dir') ?? '');
+    if (!dir) return json(res, { error: 'not a project folder' }, 404);
+    const r: any = readFile(dir, url.searchParams.get('path') ?? '', url.searchParams.get('since') ?? undefined);
+    return json(res, r, r.error ? 404 : 200);
+  }
   if (path === '/api/doc') {
     const dir = projectDirOf(url.searchParams.get('dir') ?? '');
     const rel = url.searchParams.get('path') ?? '';
@@ -546,6 +567,22 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       if ((body.dir || (body.project && body.project !== 'auto')) && (!dir || !existsSync(dir))) return json(res, { error: `no project called "${body.project ?? body.dir}"` }, 400);
       setFocus(s, dir, pin ? 'allison' : String(body.by ?? 'agent').slice(0, 20));
       return json(res, { ok: true, focus: dir ? base(dir) : null });
+    }
+    if (path === '/api/file') {
+      const dir = projectDirOf(String(body.dir ?? ''));
+      if (!dir || typeof body.text !== 'string') return json(res, { error: 'bad request' }, 400);
+      const r: any = saveFile(dir, String(body.path ?? ''), body.text, String(body.base ?? ''));
+      if (r.ok) { log(`file saved ${base(dir)}/${body.path} (${body.text.length} chars)`); broadcast('file', { dir, path: body.path }); }
+      return json(res, r, r.ok ? 200 : r.conflict ? 409 : 400);
+    }
+    const vw = path.match(/^\/api\/session\/([0-9a-f-]{36})\/viewing$/);
+    if (vw) {
+      const s = sessions.find((x) => x.id === vw[1]);
+      if (!s) return json(res, { error: 'no such session' }, 404);
+      const dir = body.path ? projectDirOf(String(body.dir ?? '')) : null;
+      if (body.path && dir) viewing.set(chatKey(s), { dir, path: String(body.path).slice(0, 400), editing: !!body.editing, saved: body.saved ? String(body.saved) : undefined, at: Date.now() });
+      else viewing.delete(chatKey(s));
+      return json(res, { ok: true });
     }
     if (path === '/api/pad' || path === '/api/pad/prompts') {
       const p = body.project;
