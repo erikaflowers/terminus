@@ -303,7 +303,7 @@ function navRow(el, s, pinned) {
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
   const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}</span><span class="sub">${sub}</span></span>
     <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
-    <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '◆' : '◇'}</button></span>`;
+    <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button></span>`;
   if (setHTML(el, html)) el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(host.sessions.find((x) => x.id === s.id) || s); };
 }
 
@@ -1080,8 +1080,40 @@ async function openLauncher(opts = {}) {
 }
 window.openLauncher = openLauncher;
 
+// ── Skins ────────────────────────────────────────────────────────────────────
+// The choice lives on the server (/api/prefs) so every device matches; it arrives on the live feed
+// when changed elsewhere. localStorage only remembers it for the first paint (index.html).
+const SKINS = [
+  { id: 'bauhaus', name: 'Bauhaus', note: 'White, black, primaries', sw: ['#FFFFFF', '#E2231A', '#FFC20E', '#1F4FD8'] },
+  { id: 'bauhaus-night', name: 'Bauhaus Night', note: 'The same, after dark', sw: ['#0C0C0D', '#FF4B36', '#FFD23F', '#5B8CFF'] },
+  { id: 'warm-earth', name: 'Warm Earth', note: 'The original cream and clay', sw: ['#F5EEE6', '#B85C38', '#2C2416', '#4A7C59'] },
+];
+const THEME_COLOR = { bauhaus: '#0B0B0B', 'bauhaus-night': '#000000', 'warm-earth': '#2C2416' };
+function applySkin(id) {
+  if (!SKINS.some((k) => k.id === id)) return;
+  document.documentElement.dataset.skin = id;
+  try { localStorage.setItem('terminus.skin', id); } catch {}
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', THEME_COLOR[id]);
+}
+async function loadSkin() { try { const p = await api('api/prefs'); if (p.skin) applySkin(p.skin); } catch { /* keep the local copy */ } }
+function openSkins(btn) {
+  const cur = document.documentElement.dataset.skin;
+  const html = `<div class="skins"><div class="skins-h">Look</div>${SKINS.map((k) => `<button class="skin-opt${k.id === cur ? ' on' : ''}" data-skin="${k.id}">
+    <span class="skin-sw">${k.sw.map((c) => `<span style="background:${c}"></span>`).join('')}</span><span><b>${esc(k.name)}</b><i>${esc(k.note)}</i></span></button>`).join('')}
+    <div class="skins-foot">Saved on ${esc(host?.host || 'the host')}, so every device follows.</div></div>`;
+  openPopover(btn, html, (pop) => {
+    for (const b of pop.querySelectorAll('[data-skin]')) b.onclick = async () => {
+      const was = document.documentElement.dataset.skin, id = b.dataset.skin;
+      applySkin(id); closePopover();
+      try { await api('api/prefs', { skin: id }); } catch (e) { applySkin(was); alert(`Couldn't save the look: ${e.message}`); }
+    };
+  }, 'skins');
+}
+$('skin-btn').onclick = (e) => { e.stopPropagation(); if (popoverFor === 'skins') closePopover(); else openSkins(e.currentTarget); };
+
 route();
 loadHost();
+loadSkin();
 startFeed();
 let lastHostPoll = 0;
 setInterval(() => {

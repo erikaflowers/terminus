@@ -65,9 +65,11 @@ The host service. It finds every tmux pane and Claude Code session on the host, 
   - Every action needs the `X-Terminus: 1` header plus JSON, comes from an allowed device, and is logged (device, action, session, length; never the text).
 - **Side by side with Terminus 1:** sessions stay ordinary tmux sessions. Terminus 1, `attach <name>` and the reboot restore all see the same panes. If someone is scrolled back in a pane (tmux copy mode), sending first leaves copy mode.
 
+- **Skins:** Bauhaus (default), Bauhaus Night and Warm Earth (the original look). Pick one from "Terminus 2.0" at the foot of the sidebar. The choice is saved on the Mini in `~/.terminus/prefs.json` (`GET`/`POST /api/prefs`) and pushed to every open device over the live feed. `app.css` holds the layout plus the Warm Earth tokens; `web/skins.css` remaps the tokens per skin. Fonts: Geist and Geist Mono, self-hosted in `web/fonts/` (OFL). In the Bauhaus skins an agent's state is a shape as well as a colour: blue circle working, yellow diamond needs you, grey square idle.
+
 Gap list (what Terminus 1 and Claude Code do that this doesn't yet): `docs/gap-sweep-2026-12-10.md`.
 
-Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `web/` (plain HTML/CSS/JS in Labrador's look; P1 moves to React with Labrador's components).
+Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `src/prefs.ts` (skin choice), `web/` (plain HTML/CSS/JS; `skins.css` for the looks).
 
 ## app (Terminus 2.app, the desktop shell)
 

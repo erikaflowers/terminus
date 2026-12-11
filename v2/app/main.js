@@ -57,7 +57,7 @@ function createWindow() {
     title: 'Terminus 2',
     titleBarStyle: 'hiddenInset',
     trafficLightPosition: { x: 16, y: 16 },
-    backgroundColor: '#2C2416',
+    backgroundColor: '#0B0B0B',
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

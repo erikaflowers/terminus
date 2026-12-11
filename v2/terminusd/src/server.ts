@@ -47,6 +47,7 @@ import { ingest, eventsOf, facts, forget, subscribe, broadcast, feedStats } from
 import { subagentsOf, subagentEvents } from './subagents.ts';
 import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
 import { pastConversations } from './history.ts';
+import { getPrefs, setPrefs } from './prefs.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -126,9 +127,10 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/act.js': 'act.js', '/app.css': 'app.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
-const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
 
 function handle(req: IncomingMessage, res: ServerResponse) {
   const url = new URL(req.url ?? '/', 'http://x');
@@ -207,6 +209,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, { events: ev });
   }
   if (path === '/api/events') return subscribe(req, res);
+  if (path === '/api/prefs') return json(res, getPrefs());
   if (path === '/api/history') {
     const cwd = url.searchParams.get('cwd') ?? '';
     const live = new Set(sessions.map((s) => s.id));
@@ -456,6 +459,13 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       saveState();
       log(`pin ${pin[1].slice(0, 8)} -> ${body.dir ? base(String(body.dir)) : '(auto)'}`);
       return json(res, { ok: true });
+    }
+    if (path === '/api/prefs') {
+      const r = setPrefs(body);
+      if (r.error) return json(res, { error: r.error }, 400);
+      log(`prefs ${JSON.stringify(r.prefs)}`);
+      broadcast('prefs', r.prefs);
+      return json(res, { ok: true, ...r.prefs });
     }
     if (path === '/api/upload') {
       const r = saveUpload(String(body.name ?? 'file'), String(body.data ?? ''));

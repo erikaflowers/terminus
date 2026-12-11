@@ -1,0 +1,156 @@
+/* Terminus 2.0 skins. app.css holds the layout and the "Warm Earth" tokens in :root; each skin here
+   remaps the tokens. The skin is picked in the sidebar and saved on the server (/api/prefs), so every
+   device follows. index.html sets html[data-skin] from a local copy before paint, to avoid a flash.
+
+   Bauhaus (light) and Bauhaus Night: black and white, Geist, square-ish corners, and the three
+   primaries doing real jobs: blue = working, yellow = waiting on you, red = selection and action
+   that needs care. Signature move: agent state is a shape as well as a colour (circle working,
+   diamond needs you, square idle), so it reads in greyscale and in a screenshot. */
+
+@font-face { font-family: 'Geist'; src: url('fonts/geist.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+@font-face { font-family: 'Geist Mono'; src: url('fonts/geist-mono.woff2') format('woff2'); font-weight: 100 900; font-style: normal; font-display: swap; }
+
+/* ── Bauhaus (light) ───────────────────────────────────────────────────────── */
+html[data-skin='bauhaus'] {
+  color-scheme: light;
+  --bg-primary: #FFFFFF; --bg-secondary: #F4F4F1; --bg-tertiary: #EAEAE6; --bg-card: #FFFFFF;
+  --text-primary: #0B0B0B; --text-secondary: #3A3A3A; --text-muted: #6B6B6B;
+  --border: #DADAD5; --border-light: #ECECE8;
+  --accent: #E2231A; --accent-bg: #FDECEA; --accent-ink: #B8160F; --accent-line: #F6C1BC;
+  --on-accent: #FFFFFF; --on-accent-dim: rgba(255,255,255,.82);
+  --btn-bg: #0B0B0B; --btn-fg: #FFFFFF; --input-bg: #FFFFFF;
+  --sidebar-bg: #0B0B0B; --sidebar-text: #F5F5F3; --sidebar-muted: #8F8F8A; --sidebar-border: #1E1E1E;
+  --sidebar-hover: rgba(255,255,255,.07); --sidebar-text2: #CFCFCB;
+  --sidebar-attn: #FFD23F; --sidebar-live: #8FB0FF; --sidebar-info: #B4C8FF; --sidebar-info-bg: rgba(31,79,216,.45);
+  --live: #1F4FD8; --live-ring: rgba(31,79,216,.22); --live-ring0: rgba(31,79,216,.04);
+  --attn: #FFC20E; --attn-ring: rgba(255,194,14,.35); --attn-ring0: rgba(255,194,14,.08);
+  --idle: #A3A39E; --slow: #E2611A; --warm: #8F7400;
+  --success: #0B8139; --success-bg: #E5F5EA; --success-ink: #0B5E2B; --success-tint: #E5F5EA;
+  --error: #E2231A; --error-bg: #FDECEA; --error-ink: #B3140D; --error-line: #F4B4AE; --error-tint: #FDE3E0;
+  --warning: #A06500; --warning-bg: #FFF6D6; --warning-ink: #6B4A00; --warning-line: #F2CF5B; --warning-tint: #FFE9A3; --warning-soft: #FFFBEB; --warning-mid: #A06500;
+  --info: #1F4FD8; --info-ink: #1A3FAE; --info-tint: #E8EEFD;
+  --auto-tint: #F0EBFF; --auto-line: #C9B8FF; --auto-ink: #4B2BB8;
+  --plan-tint: #E4F4F1; --plan-line: #9AD3C8; --plan-ink: #0F6153;
+  --shell: #D3246F; --shell-ring: rgba(211,36,111,.14);
+  --code-bg: #0B0B0B; --code-fg: #F2F2F0;
+  --term-bg0: #0B0B0B; --term-fg0: #E9E9E6; --term-head: #18181A; --term-key: #242427; --term-key-line: #34343A; --term-dim: #8F8F8A; --term-border: #000;
+  --shadow-rgb: 0,0,0;
+  --round: .3;
+  --font-heading: 'Geist', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-body: 'Geist', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* ── Bauhaus Night ─────────────────────────────────────────────────────────── */
+html[data-skin='bauhaus-night'] {
+  color-scheme: dark;
+  --bg-primary: #0C0C0D; --bg-secondary: #111113; --bg-tertiary: #1C1C1F; --bg-card: #141416;
+  --text-primary: #F4F4F1; --text-secondary: #BDBDB8; --text-muted: #8A8A86;
+  --border: #2A2A2E; --border-light: #1F1F23;
+  --accent: #FF4B36; --accent-bg: #2A1311; --accent-ink: #FF7A68; --accent-line: #5A2620;
+  --on-accent: #0C0C0D; --on-accent-dim: rgba(12,12,13,.78);
+  --btn-bg: #F4F4F1; --btn-fg: #0C0C0D; --input-bg: #0F0F11;
+  --sidebar-bg: #000000; --sidebar-text: #F4F4F1; --sidebar-muted: #85857F; --sidebar-border: #1A1A1C;
+  --sidebar-hover: rgba(255,255,255,.06); --sidebar-text2: #CFCFCB;
+  --sidebar-attn: #FFD23F; --sidebar-live: #8FB0FF; --sidebar-info: #B4C8FF; --sidebar-info-bg: rgba(91,140,255,.28);
+  --live: #5B8CFF; --live-ring: rgba(91,140,255,.25); --live-ring0: rgba(91,140,255,.05);
+  --attn: #FFD23F; --attn-ring: rgba(255,210,63,.3); --attn-ring0: rgba(255,210,63,.06);
+  --idle: #6E6E6A; --slow: #FF8A3D; --warm: #E0C040;
+  --success: #3DD68C; --success-bg: #0F2A1C; --success-ink: #7BE8B0; --success-tint: #10301F;
+  --error: #FF5A47; --error-bg: #2C1210; --error-ink: #FF8B7D; --error-line: #5C2620; --error-tint: #3A1612;
+  --warning: #FFC53D; --warning-bg: #2B2108; --warning-ink: #FFD873; --warning-line: #5E4A12; --warning-tint: #3A2D0A; --warning-soft: #17130A; --warning-mid: #F0A830;
+  --info: #5B8CFF; --info-ink: #9AB6FF; --info-tint: #142038;
+  --auto-tint: #1F1838; --auto-line: #4A3A8A; --auto-ink: #C4B2FF;
+  --plan-tint: #0F2925; --plan-line: #2A6B60; --plan-ink: #8FE0CF;
+  --shell: #FF5FA2; --shell-ring: rgba(255,95,162,.18);
+  --code-bg: #000000; --code-fg: #EDEDEA;
+  --term-bg0: #000000; --term-fg0: #E9E9E6; --term-head: #0E0E10; --term-key: #1C1C1F; --term-key-line: #2E2E33; --term-dim: #85857F; --term-border: #2A2A2E;
+  --shadow-rgb: 0,0,0;
+  --round: .3;
+  --font-heading: 'Geist', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-body: 'Geist', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* ── Shared by both Bauhaus skins ──────────────────────────────────────────── */
+html[data-skin^='bauhaus'] body { font-size: 14.5px; font-feature-settings: 'ss01' 0; letter-spacing: -0.003em; }
+html[data-skin^='bauhaus'] :is(.brand-name, .topnav h1, .map h2, .card-title, .fx h2, .modal-head h2, .repo-name, .fx-dial b, .msg-assistant h1, .msg-assistant h2, .msg-assistant h3) { letter-spacing: -0.018em; }
+html[data-skin^='bauhaus'] :is(.topnav h1, .modal-head h2, .fx-dial b) { font-weight: 650; }
+html[data-skin^='bauhaus'] .fx h2 { color: var(--text-primary); font-size: 13px; text-transform: uppercase; letter-spacing: .07em; font-weight: 650; }
+html[data-skin^='bauhaus'] :is(.nav-label, .insp-sec h3, .sub-h, .tool .lbl, table.sessions th) { letter-spacing: .09em; font-weight: 600; }
+html[data-skin^='bauhaus'] :is(.ts, .nav-meta, .fx-dial b, .fx-wait, .net, .kv dd, .statusbar) { font-variant-numeric: tabular-nums; }
+html[data-skin^='bauhaus'] .msg-assistant { line-height: 1.62; }
+
+/* No coloured bars down the side of a box: the avatar already carries the agent's colour. */
+html[data-skin^='bauhaus'] :is(.card, .fx-item) { border-left-width: 1px; border-left-color: var(--border); }
+html[data-skin^='bauhaus'] .card:hover { box-shadow: 0 6px 18px rgba(0,0,0,.07); }
+html[data-skin='bauhaus-night'] .card:hover { box-shadow: 0 6px 18px rgba(0,0,0,.5); border-color: #3A3A40; }
+
+/* Sidebar: active row is a red block; the brand mark is the three shapes. */
+html[data-skin^='bauhaus'] .brand-name { font-weight: 700; font-size: 17px; }
+html[data-skin^='bauhaus'] .brand-mark { background: none; width: 30px; height: 30px; }
+html[data-skin^='bauhaus'] .brand-mark .bm-t { display: none; }
+.brand-mark .bm-geo { display: none; }
+html[data-skin^='bauhaus'] .brand-mark .bm-geo { display: block; width: 30px; height: 30px; }
+
+/* Signature: state is a shape. Working = blue circle, needs you = yellow diamond, idle = grey square. */
+html[data-skin^='bauhaus'] .dot { border-radius: 1px; }
+html[data-skin^='bauhaus'] .dot.working { border-radius: 50%; }
+html[data-skin^='bauhaus'] .dot.waiting { border-radius: 1px; transform: rotate(45deg) scale(.92); }
+html[data-skin^='bauhaus'] .avatar .dot.waiting { transform: rotate(45deg) scale(.95); }
+
+/* Factory dials: colour blocks that mean something. Yellow = waiting on you, blue = in flight, red = trouble. */
+html[data-skin^='bauhaus'] .fx-dials { gap: 0; padding: 0 1px 1px 0; }
+html[data-skin^='bauhaus'] .fx-dial { border: 1px solid var(--text-primary); border-radius: 0; margin: 0 -1px -1px 0; padding: 14px 16px 12px; }
+html[data-skin^='bauhaus'] .fx-dial b { font-size: 30px; line-height: 1; margin-bottom: 4px; }
+html[data-skin^='bauhaus'] .fx-dial.hot { background: var(--attn); }
+html[data-skin^='bauhaus'] .fx-dial.hot :is(b, span, i) { color: #0B0B0B; }
+html[data-skin^='bauhaus'] .fx-dial.live { background: var(--live); }
+html[data-skin^='bauhaus'] .fx-dial.live :is(b, span, i) { color: #FFFFFF; }
+html[data-skin^='bauhaus'] .fx-dial.warn { background: var(--accent); }
+html[data-skin^='bauhaus'] .fx-dial.warn :is(b, span, i) { color: var(--on-accent); }
+html[data-skin^='bauhaus'] .fx-dial.ok b { color: var(--success); }
+@media (max-width: 760px) { html[data-skin^='bauhaus'] .fx-dials { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Buttons: solid ink, no softness. */
+html[data-skin^='bauhaus'] .btn { font-weight: 550; letter-spacing: -0.005em; }
+html[data-skin^='bauhaus'] .btn:hover { filter: none; background: var(--accent); color: #fff; }
+html[data-skin^='bauhaus'] .btn.ghost:hover { background: var(--bg-secondary); color: var(--text-primary); }
+html[data-skin='bauhaus-night'] .btn:hover { color: var(--on-accent); }
+html[data-skin^='bauhaus'] .composer { box-shadow: none; }
+html[data-skin^='bauhaus'] .msg-user { background: var(--bg-secondary); border: 1px solid var(--border-light); }
+html[data-skin='bauhaus-night'] .msg-user { background: var(--bg-tertiary); border-color: var(--border); }
+
+/* ── Browser surfaces, every skin ──────────────────────────────────────────── */
+::selection { background: var(--accent); color: var(--on-accent); }
+textarea, input { caret-color: var(--accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+* { scrollbar-color: var(--border) transparent; }
+.sidebar { scrollbar-color: var(--sidebar-border) transparent; }
+
+/* ── Skin picker (sidebar foot) ────────────────────────────────────────────── */
+.skin-btn { display: inline-flex; align-items: center; gap: 6px; color: var(--sidebar-muted); font-size: 11.5px; padding: 3px 6px; margin-left: -6px; border-radius: calc(6px * var(--round)); }
+.skin-btn:hover { color: var(--sidebar-text); background: var(--sidebar-hover); }
+.skin-btn svg { width: 14px; height: 14px; }
+.skins { display: flex; flex-direction: column; gap: 4px; min-width: 250px; }
+.skins-h { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); padding: 2px 4px 4px; font-weight: 600; }
+.skin-opt { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: calc(8px * var(--round)); text-align: left; border: 1px solid transparent; }
+.skin-opt:hover { background: var(--bg-secondary); }
+.skin-opt.on { border-color: var(--text-primary); }
+.skin-opt b { display: block; font-size: 13.5px; font-weight: 600; }
+.skin-opt i { display: block; font-style: normal; font-size: 12px; color: var(--text-muted); }
+.skin-sw { width: 44px; height: 30px; flex: none; border-radius: 3px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 2fr 1fr; border: 1px solid var(--border); }
+.skin-sw > span:first-child { grid-column: 1 / -1; }
+.skins-foot { font-size: 11.5px; color: var(--text-muted); padding: 4px 4px 0; }
+
+/* ── Inline icons (stroke SVG, one weight) ─────────────────────────────────── */
+.nav-ico svg, .ico svg { width: 16px; height: 16px; display: block; }
+.nav-item .nav-ico { display: grid; place-items: center; }
+.nav-pin svg { width: 12px; height: 12px; display: block; }
+html[data-skin='bauhaus-night'] .fx-dial.live :is(b, span, i) { color: #0C0C0D; }
+
+/* Links: ink with a red underline; red is kept for selection and action. */
+html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row) { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row):hover { color: var(--accent-ink); }
+html[data-skin^='bauhaus'] :is(.c-agent a, .c-pname a, .c-agents a, .fx-old-i, a.nav-live) { text-decoration: none !important; }
+html[data-skin='bauhaus-night'] :is(.fx-dial) { border-color: #3A3A40; }

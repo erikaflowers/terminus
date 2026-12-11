@@ -91,7 +91,7 @@ function renderDials() {
   const pct = (x) => (x ? `${x.pct}%` : '—');
   setHTML($('fx-dials'),
     dial(q.length, 'waiting on you', oldest ? `oldest ${waited(new Date(Date.now() - oldest * 60000).toISOString())}` : 'all clear', q.length ? 'hot' : 'ok') +
-    dial(fx.inflight.length, 'in flight', (() => { const n = fx.inflight.reduce((k, s) => k + running(s).length, 0); return (n ? `+${n} on missions · ` : '') + (fx.inflight.length ? fx.inflight.map((s) => s.agent).join(', ') : 'nobody working'); })()) +
+    dial(fx.inflight.length, 'in flight', (() => { const n = fx.inflight.reduce((k, s) => k + running(s).length, 0); return (n ? `+${n} on missions · ` : '') + (fx.inflight.length ? fx.inflight.map((s) => s.agent).join(', ') : 'nobody working'); })(), fx.inflight.length ? 'live' : '') +
     dial(fx.prs.length, 'open PRs', fx.prsError || `${fx.prs.filter((p) => !freshPR(p)).length} older than 2 weeks` + (failing ? ` · ${failing} failing` : ''), failing ? 'warn' : '') +
     dial(fx.asks.length, 'crew asks', `on ${new Set(fx.asks.map((a) => a.card)).size} cards`) +
     dial('$' + (fx.dials.spend ?? 0).toFixed(2), 'live sessions', 'spend so far') +
@@ -357,7 +357,7 @@ function startFeed() {
   if (!window.EventSource || Feed.es) return;
   const es = new EventSource(BASE + 'api/events');
   Feed.es = es;
-  es.onopen = () => { Feed.live = true; renderNet(); };
+  es.onopen = () => { Feed.live = true; renderNet(); loadSkin(); };
   es.onerror = () => { Feed.live = false; renderNet(); };
   const kick = (e) => {
     let d = {}; try { d = JSON.parse(e.data); } catch {}
@@ -371,6 +371,7 @@ function startFeed() {
   };
   es.addEventListener('hook', kick);
   es.addEventListener('state', kick);
+  es.addEventListener('prefs', (e) => { try { applySkin(JSON.parse(e.data).skin); } catch {} });
   es.addEventListener('ping', (e) => { try { notifyPing(JSON.parse(e.data)); } catch {} });
 }
 
