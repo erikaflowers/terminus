@@ -2,6 +2,7 @@
 // tmux panes only through actions.ts. Binds loopback only. On the Mini it's mounted on the tailnet at
 // :7840/terminus (doctrine §9c).
 
+import { execFile } from 'node:child_process';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -331,6 +332,21 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return;
   }
 
+  // A path an agent mentioned → where it really is in the project (names only, like the browser).
+  // Exact first; else the shortest tracked file or folder whose path ends with it (cwd-relative mentions).
+  if (path === '/api/locate') {
+    const dir = projectDirOf(join(PROJECTS, url.searchParams.get('proj') ?? ''));
+    const rel = (url.searchParams.get('rel') ?? '').replace(/^\/+|\/+$/g, '');
+    if (!dir || !existsSync(dir) || rel.split('/').includes('..')) return json(res, { error: 'not found' }, 404);
+    if (!rel || existsSync(join(dir, rel))) return json(res, { rel, dir: existsSync(join(dir, rel)) && statSync(join(dir, rel)).isDirectory() });
+    execFile('git', ['-C', dir, 'ls-files'], { timeout: 5000, maxBuffer: 32 << 20 }, (err, out) => {
+      const files = err ? [] : String(out).split('\n');
+      const hit = files.filter((f) => f.endsWith('/' + rel)).sort((a, b) => a.length - b.length)[0]
+        ?? files.filter((f) => f.includes('/' + rel + '/')).map((f) => f.slice(0, f.indexOf('/' + rel + '/') + rel.length + 1)).sort((a, b) => a.length - b.length)[0];
+      json(res, hit ? { rel: hit, dir: !hit.endsWith(rel) || !files.includes(hit) } : { error: 'not found' }, hit ? 200 : 404);
+    });
+    return;
+  }
   if (path === '/api/project') {
     const dir = projectDirOf(url.searchParams.get('dir') ?? '');
     if (!dir || !existsSync(dir)) return json(res, { error: 'not a project folder' }, 404);

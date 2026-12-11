@@ -36,15 +36,56 @@ function ago(iso) {
 const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
 
 // ── Markdown (small and safe: escape first, then add a few tags) ──────────────
+// Links. URLs anywhere (bold, backticks, after a colon) open in a new tab, or the default browser in
+// the Mac app. Tailnet hosts written without a scheme (julians-mac-mini.….ts.net:5198) count too.
+// Paths into a project (~/claude projects/x/…, /Users/…/claude projects/x/…, or repo-relative like
+// terminusd/web/app.js:120 in backticks) open in Terminus's file browser; Markdown opens in the viewer.
+const URL_RE = /\bhttps?:\/\/[^\s<>`"'\]]+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net(?::\d+)?(?:\/[^\s<>`"'\]]*)?/gi;
+/** Split trailing punctuation off a matched URL (keeps a ")" that closes a "(" inside it). */
+function urlTail(u) {
+  let tail = '';
+  for (;;) {
+    const c = u.slice(-1);
+    if (/[.,;:!?*'"]/.test(c) || (c === ')' && (u.match(/\(/g) || []).length < (u.match(/\)/g) || []).length)) { tail = c + tail; u = u.slice(0, -1); } else break;
+  }
+  return [u, tail];
+}
+function urlLink(u, label) {
+  const href = /^https?:/i.test(u) ? u : 'http://' + u;
+  return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label ?? esc(u)}</a>`;
+}
+const PROJ_RE = /^(?:~|\/Users\/[^/]+)\/claude projects\/([^/]+)(?:\/(.*?))?\/?$/;
+function pathTarget(raw) {
+  const p = raw.trim().replace(/:\d+(?::\d+)?$/, '');
+  let m = p.match(PROJ_RE);
+  if (m) return { proj: m[1], rel: m[2] || '' };
+  // Repo-relative (only in backticks): needs a slash and a file extension or a trailing slash, no spaces.
+  if (convo?.repo?.dir && /^(?:\.\/)?[\w@.-]+(?:\/[\w@.-]+)+\/?$/.test(p) && /\.[a-z0-9]{1,6}$|\/$/i.test(p) && !p.startsWith('/')) {
+    const top = convo.repo.dir.match(/\/claude projects\/([^/]+)/)?.[1];
+    if (top) return { proj: top, rel: p.replace(/^\.\//, '').replace(/\/$/, '') };
+  }
+  return null;
+}
+function pathLink(raw, html) {
+  const t = pathTarget(raw);
+  if (!t) return null;
+  return `<a href="#" class="path-link" data-proj="${esc(t.proj)}" data-rel="${esc(t.rel)}" title="Open in Files${/\.md$/i.test(t.rel) ? ' (viewer)' : ''}">${html}</a>`;
+}
 function inline(s) {
-  const codes = [];
-  s = s.replace(/`([^`]+)`/g, (_, c) => `\u0000${codes.push(c) - 1}\u0000`);
+  const keep = [];
+  const hold = (html) => `\u0000${keep.push(html) - 1}\u0000`;
+  s = s.replace(/`([^`]+)`/g, (_, c) => {
+    const code = `<code>${esc(c)}</code>`;
+    const u = c.trim().match(/^(?:https?:\/\/\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net(?::\d+)?(?:\/\S*)?)$/i);
+    return hold(u ? urlLink(c.trim(), code) : pathLink(c, code) ?? code);
+  });
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`));
+  s = s.replace(/(?:~|\/Users\/[a-z0-9_]+)\/claude projects\/[^\s`'"<>*,;)]+/g, (p) => { const t = p.match(/[.:]+$/)?.[0] ?? ''; const q = t ? p.slice(0, -t.length) : p; const l = pathLink(q, esc(q)); return l ? hold(l) + t : p; });
+  s = s.replace(URL_RE, (m) => { const [u, tail] = urlTail(m); return hold(urlLink(u)) + tail; });
   s = esc(s)
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, '$1<em>$2</em>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
-    .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener noreferrer">$2</a>');
-  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[i])}</code>`);
+    .replace(/(^|[^*\w])\*([^*\n]+)\*(?=[^*\w]|$)/g, '$1<em>$2</em>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => keep[i]);
 }
 function md(text) {
   const out = [];
@@ -1018,6 +1059,20 @@ function bindRepo(el) {
   if (sel) sel.onchange = async () => { try { await api(`api/session/${convo.id}/repo`, { dir: sel.value || null }); el.dataset.html = ''; loadConvo(); } catch (e) { alert(e.message); } };
   for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(convo.repo.dir, a.dataset.doc); };
 }
+// A path link in the chat: Markdown opens in the viewer; anything else opens its folder in Files.
+let fileHL = null;
+document.addEventListener('click', async (e) => {
+  const a = e.target.closest?.('a.path-link'); if (!a) return;
+  e.preventDefault();
+  const { proj } = a.dataset;
+  let rel = a.dataset.rel, isDir = !/\.[a-z0-9]{1,6}$/i.test(rel.split('/').pop() || '');
+  try { const r = await api(`api/locate?proj=${encodeURIComponent(proj)}&rel=${encodeURIComponent(rel)}`); rel = r.rel; isDir = r.dir; }
+  catch { alert(`Couldn't find ${rel} in ${proj}.`); return; }
+  if (!isDir && /\.md$/i.test(rel)) { openDoc('~/claude projects/' + proj, rel); return; }
+  const dir = isDir ? rel : rel.split('/').slice(0, -1).join('/');
+  fileHL = isDir ? null : rel.split('/').pop();
+  location.hash = `p=${encodeURIComponent(proj)}${dir ? '&path=' + encodeURIComponent(dir) : ''}`;
+});
 async function openDoc(dir, path) {
   let d;
   try { d = await api(`api/doc?dir=${encodeURIComponent(dir)}&path=${encodeURIComponent(path)}`); } catch (e) { alert('Could not open: ' + e.message); return; }
@@ -1105,6 +1160,7 @@ async function renderProject() {
     <div class="files">${up}${entries || '<div class="empty">Empty folder.</div>'}</div>
     <p class="ts" style="margin-top:8px">Markdown files open here. Other files are listed by name only.</p></div>`;
   for (const a of document.querySelectorAll('.files a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); };
+  if (fileHL) { const hit = [...document.querySelectorAll('.files .entry .nm')].find((x) => x.textContent === fileHL); fileHL = null; if (hit) { hit.closest('.entry').classList.add('hl'); hit.scrollIntoView({ block: 'center' }); } }
   if (r) { const el = $('inspector'); el.innerHTML = '<div id="pad"></div>' + repoHTML({ ...r, candidates: [], pinned: false }).replace(/<select[\s\S]*?<\/select>/, ''); el.dataset.html = ''; mountPad(el.querySelector('#pad'), r); for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); }; }
   else $('inspector').innerHTML = `<div class="insp-sec"><h3>Not a git repo</h3><div class="soon">${esc(name)} isn't under git, so there's no branch, history or GitHub link.</div></div>`;
 }
