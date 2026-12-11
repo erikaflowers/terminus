@@ -301,7 +301,8 @@ function navRow(el, s, pinned) {
     : s.state === 'working' ? `⟳ ${esc(s.nowDoing || 'Working…')}`
     : esc((s.lastText || s.title || s.cwd).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 100));
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
-  const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}</span><span class="sub">${sub}</span></span>
+  const proj = s.repo ? ` <span class="nav-proj${s.focusLocked ? ' locked' : ''}" title="Focus: ${esc(s.repo)}${s.focusLocked ? ' (locked)' : ' (auto)'}">${s.focusLocked ? LOCK_SVG : ''}${esc(s.repo)}</span>` : '';
+  const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}${proj}</span><span class="sub">${sub}</span></span>
     <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
     <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button></span>`;
   if (setHTML(el, html)) el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(host.sessions.find((x) => x.id === s.id) || s); };
@@ -803,7 +804,7 @@ function renderTop() {
   if (!s) return;
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
-    <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Repo of interest${convo.repo.pinned ? ' (pinned)' : ' (last touched)'}">⎇ ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
+    <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
     <button class="icon-btn" id="tog-insp" aria-label="Inspector" title="Inspector">☰</button>`;
   $('tog-insp').onclick = () => {
@@ -831,7 +832,8 @@ function renderInspector() {
   if (!s) { el.innerHTML = ''; return; }
   // The scratchpad sits on top and is never redrawn by polls (pad.js); the rest goes in #insp-main.
   let main = el.querySelector(':scope > #insp-main');
-  if (!main) { el.innerHTML = '<div id="pad"></div><div id="insp-main"></div>'; main = el.querySelector('#insp-main'); }
+  if (!main) { el.innerHTML = '<div id="focus"></div><div id="pad"></div><div id="insp-main"></div>'; main = el.querySelector('#insp-main'); }
+  renderFocus(el.querySelector('#focus'));
   mountPad(el.querySelector('#pad'), convo.repo);
   const tasks = m?.todos?.length ? m.todos : (m?.tasks ?? []).map((t) => ({ text: t.text, status: t.done ? 'completed' : 'pending' }));
   const todos = tasks.length ? tasks.map((t) => `<div class="todo ${esc(t.status)}"><span class="box">${t.status === 'completed' ? '✓' : ''}</span><span>${esc(t.text)}</span></div>`).join('') : '<div class="empty">No checklist in this session yet.</div>';
@@ -957,8 +959,6 @@ function svcHTML(x) {
 }
 function repoHTML(r) {
   if (!r) return `<div class="insp-sec repo"><h3>Repo</h3><div class="empty">No repo yet: this agent hasn't touched a project folder.</div></div>`;
-  const opts = [`<option value="">Auto: last touched${!r.pinned ? ` (${esc(r.name)})` : ''}</option>`]
-    .concat(r.candidates.map((c) => `<option value="${esc(c.dir)}" ${r.pinned && c.dir === r.dir ? 'selected' : ''}>Pin: ${esc(c.name)}</option>`)).join('');
   const ab = [r.dirty ? `${r.dirty} uncommitted` : '', r.ahead ? `${r.ahead} to push` : '', r.behind ? `${r.behind} behind` : ''].filter(Boolean).join(' · ');
   const card = r.card ? `<div class="sub-h">Project card</div><div class="cardline"><b>${esc(r.card.title)}</b>${r.card.state ? ` <span class="pill">${esc(r.card.state)}</span>` : ''}</div>
     ${r.card.inbox.length ? r.card.inbox.map((i) => `<div class="todo"><span class="box"></span><span>${esc(i)}</span></div>`).join('') : ''}
@@ -968,7 +968,7 @@ function repoHTML(r) {
   const commits = r.commits.slice(0, 6).map((c) => `<div class="commit" title="${esc(c.subject)}"><span class="mono">${esc(c.hash)}</span> ${esc(c.subject)} <span class="ts">· ${esc(c.agent || c.author)} · ${esc(ago(c.when))}</span></div>`).join('');
   const docs = r.docs.map((d) => `<a href="#" data-doc="${esc(d)}">${esc(d)}</a>`).join('');
   return `<div class="insp-sec repo">
-    <h3>Repo <select class="pin" data-pin title="Which repo this conversation is about">${opts}</select></h3>
+    <h3>Repo</h3>
     <div class="repo-name">⎇ ${esc(r.name)}${r.worktreeOf ? ` <span class="muted">worktree of ${esc(r.worktreeOf)}</span>` : ''}</div>
     <div class="ts">${esc(r.branch || '')}${ab ? ' · ' + esc(ab) : ''}${r.slug ? ` · <a href="https://github.com/${esc(r.slug)}" target="_blank" rel="noopener noreferrer">${esc(r.slug)}</a>` : ''}</div>
     ${r.services.length ? `<div class="sub-h">Services</div><div class="svcs">${r.services.map(svcHTML).join('')}</div>` : ''}
@@ -977,6 +977,38 @@ function repoHTML(r) {
     <div class="sub-h">Recent commits</div>${commits || '<div class="empty">None</div>'}
     ${docs ? `<div class="sub-h">Docs</div><div class="list">${docs}</div>` : ''}
   </div>`;
+}
+// ── Focus: the project this chat is pointed at (server.ts setFocus). Allison's setting, not a guess:
+// once locked, the agent is told it on every message, wherever she types from.
+const LOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
+let projList = null, projAt = 0;
+async function loadProjList() {
+  if (projList && Date.now() - projAt < 60000) return;
+  projAt = Date.now();
+  try { const d = await api('api/projects'); projList = d.projects.filter((p) => p.git).map((p) => ({ dir: p.dir, name: p.name, worktreeOf: p.worktreeOf })); } catch { /* next time */ }
+}
+function renderFocus(box) {
+  if (!box || !convo?.session) return;
+  const r = convo.repo, s = convo.session;
+  if (!projList) loadProjList().then(() => projList && renderFocus(box));
+  const sel = r?.pinned ? r.dir : '';
+  const recent = r?.candidates ?? [];
+  const seen = new Set(recent.map((c) => c.dir));
+  const all = (projList ?? []).filter((p) => !seen.has(p.dir)).sort((a, b) => a.name.localeCompare(b.name));
+  const opt = (c) => `<option value="${esc(c.dir)}"${c.dir === sel ? ' selected' : ''}>${esc(c.name)}${c.worktreeOf ? ` (worktree of ${esc(c.worktreeOf)})` : ''}</option>`;
+  let opts = `<option value=""${sel ? '' : ' selected'}>Auto${!r?.pinned && r ? `: ${esc(r.name)}` : ''}</option>`;
+  if (recent.length) opts += `<optgroup label="Where ${esc(s.agent)} has worked">${recent.map(opt).join('')}</optgroup>`;
+  if (all.length) opts += `<optgroup label="All projects">${all.map(opt).join('')}</optgroup>`;
+  if (sel && !seen.has(sel) && !all.some((c) => c.dir === sel)) opts += opt({ dir: sel, name: r.name });
+  const st = r?.pinned
+    ? `Locked${r.focusBy === 'send' ? ' when you sent' : r.focusBy === 'agent' ? ` by ${esc(s.agent)}, at your word` : ''}. ${esc(s.agent)} is told this project on every message, from any app.`
+    : `Auto follows where ${esc(s.agent)} works. It locks when you send, or pick one now.`;
+  const html = `<div class="insp-sec focus ${r?.pinned ? 'locked' : 'auto'}"><label class="focus-h"><span class="focus-k">${r?.pinned ? LOCK_SVG : ''}Focus</span><select data-focus title="The project this chat is about. The agent is told it with every message.">${opts}</select></label><div class="focus-st">${st}</div></div>`;
+  if (box.dataset.html === html || box.contains(document.activeElement)) return;
+  box.innerHTML = html; box.dataset.html = html;
+  const se = box.querySelector('select');
+  se.onfocus = () => { projAt = 0; loadProjList(); };
+  se.onchange = async () => { se.blur(); try { await api(`api/session/${convo.id}/repo`, { dir: se.value || null }); loadConvo(); } catch (e) { alert(e.message); } };
 }
 function bindRepo(el) {
   const sel = el.querySelector('select[data-pin]');

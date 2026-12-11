@@ -1,5 +1,5 @@
 #!/bin/bash
-# terminus-pad: find Allison's Terminus scratchpad for the repo you're in (or the folder given).
+# terminus-pad: find Allison's Terminus scratchpad for this chat's focus project (or the folder given).
 # Notes and a prompt hopper live per project, not per agent, at
 #   ~/.terminus/projects/<project>/notes.md and prompts.md
 # where <project> is the repo's main checkout folder name, lower-cased (worktrees share it).
@@ -10,9 +10,29 @@
 #   terminus-pad notes      just the notes
 #   terminus-pad prompts    just the prompts
 #   terminus-pad -C <dir>   for another folder
+#   terminus-pad focus      which project Allison has this chat focused on (Terminus sets it)
+#   terminus-pad focus <project>|auto
+#                           move this chat's focus. Only when she asks ("switch to MatildaHome").
+# Without -C, inside a Terminus chat it uses the chat's focus project (locked or auto); otherwise the repo you're in.
 set -u
+api="http://127.0.0.1:${TERMINUS_PORT:-7870}/api/focus"
+pane=${TMUX_PANE:-}
+if [ "${1:-}" = "focus" ]; then
+  [ -n "$pane" ] || { echo "terminus-pad: not inside a tmux chat, so there's no Terminus focus." >&2; exit 1; }
+  if [ -n "${2:-}" ]; then
+    body=$(printf '{"pane":"%s","project":"%s","by":"agent"}' "$pane" "$(printf '%s' "$2" | tr -d '"\\')")
+    curl -s -m 3 -X POST -H 'Content-Type: application/json' -H 'X-Terminus: 1' --data "$body" "$api"; echo
+  else
+    curl -s -m 2 -G "$api" --data-urlencode "pane=$pane"; echo
+  fi
+  exit
+fi
 dir=$PWD
-if [ "${1:-}" = "-C" ]; then dir=${2:?folder}; shift 2; fi
+if [ "${1:-}" = "-C" ]; then dir=${2:?folder}; shift 2
+elif [ -n "$pane" ]; then
+  f=$(curl -s -m 1 -G "$api" --data-urlencode "pane=$pane" 2>/dev/null | sed -n 's/.*"dir":"\([^"]*\)".*/\1/p')
+  [ -n "$f" ] && [ -d "$f" ] && dir=$f
+fi
 common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "terminus-pad: $dir is not in a git repo, so it has no scratchpad." >&2; exit 1; }
 case $common in */.git) main=${common%/.git} ;; *) main=$(git -C "$dir" rev-parse --show-toplevel) ;; esac
 project=$(basename "$main" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//')
@@ -27,5 +47,5 @@ case "${1:-all}" in
     echo "notes:   $notes"; echo "prompts: $prompts"; echo
     echo "── notes ──"; [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)"; echo
     echo "── prompts ──"; [ -f "$prompts" ] && cat "$prompts" || echo "(no prompts yet)" ;;
-  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

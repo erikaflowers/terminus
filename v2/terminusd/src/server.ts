@@ -15,26 +15,71 @@ import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus,
 import { readFileSync as readF, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 
-// Pinned repos per session (Allison's choice beats the guess). Small JSON file, survives restarts.
+// Focus: the project Allison has a chat pointed at. Keyed by the chat (the tmux session, which
+// outlives /clear and restarts), not the Claude Code session id, because to her "the Renner chat" is
+// one ongoing relationship whose project changes. Auto follows the repo the agent's tools touched
+// last; sending from Terminus locks it to what she was looking at, and she can change it any time.
+// The agent is told the locked focus on every prompt (UserPromptSubmit hook, /api/focus?hook=1).
 const STATE_FILE = join(homedir(), '.config', 'terminus', 'state.json');
-let store: { pins: Record<string, string> } = { pins: {} };
-try { store = { pins: {}, ...JSON.parse(readF(STATE_FILE, 'utf8')) }; } catch { /* first run */ }
+interface Focus { dir: string; at: string; by: string }
+let store: { pins: Record<string, string>; focus: Record<string, Focus>; told: Record<string, string> } = { pins: {}, focus: {}, told: {} };
+try { store = { pins: {}, focus: {}, told: {}, ...JSON.parse(readF(STATE_FILE, 'utf8')) }; } catch { /* first run */ }
 const saveState = () => { try { mkdirSync(dirname(STATE_FILE), { recursive: true }); writeFileSync(STATE_FILE, JSON.stringify(store, null, 2)); } catch (e) { console.error('state not saved', e); } };
+const chatKey = (s: ClaudeSession) => (s.tmuxSession ? `tmux:${s.tmuxSession}` : `sid:${s.id}`);
 
-/** The repo this session is about: the pin, else the folder its tools touched last (home repo only as a fallback). */
-function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidates: string[] } {
+/** The repo this chat is about: the locked focus, else the folder its tools touched last (home repo only as a fallback). */
+function repoChoice(s: ClaudeSession): { dir?: string; pinned: boolean; candidates: string[]; source: 'focus' | 'touched' | 'home' | 'none'; since?: string; by?: string } {
   const t = transcripts.get(s.id);
   const touched = Object.entries(t?.meta.touched ?? {}).sort((a, b) => b[1].last - a[1].last);
   const home = projectDirOf(s.cwd.replace(/^~/, homedir()));
   const candidates = touched.map(([d]) => d).filter((d) => existsSync(d)).slice(0, 6);
-  if (store.pins[s.id] && existsSync(store.pins[s.id])) return { dir: store.pins[s.id], pinned: true, candidates };
+  const key = chatKey(s);
+  if (!store.focus[key] && store.pins[s.id]) { store.focus[key] = { dir: store.pins[s.id], at: new Date().toISOString(), by: 'pin' }; delete store.pins[s.id]; saveState(); }
+  const f = store.focus[key];
+  if (home && !candidates.includes(home)) candidates.push(home);
+  if (f && existsSync(f.dir)) return { dir: f.dir, pinned: true, candidates, source: 'focus', since: f.at, by: f.by };
   // Crew agents live in Matilda/agent-*, so their home repo is only a fallback. Anyone else's folder is their repo.
   const crewHome = /\/agent-[a-z0-9]+(\/|$)/.test(s.cwd);
   const recent = touched.filter(([d]) => (!crewHome || d !== home) && existsSync(d));
   if (!crewHome && home && existsSync(home) && !touched.some(([d]) => d === home)) recent.push([home, { n: 0, last: 0 }]);
   const dir = recent[0]?.[0] ?? home ?? undefined;
-  if (home && !candidates.includes(home)) candidates.push(home);
-  return { dir, pinned: false, candidates };
+  return { dir, pinned: false, candidates, source: recent[0] ? 'touched' : dir ? 'home' : 'none' };
+}
+
+/** Lock (dir) or release (null) a chat's focus. */
+function setFocus(s: ClaudeSession, dir: string | null, by: string) {
+  const key = chatKey(s);
+  const was = repoChoice(s).dir;
+  if (dir) store.focus[key] = { dir, at: new Date().toISOString(), by }; else delete store.focus[key];
+  saveState();
+  console.log(`${new Date().toISOString()} focus ${s.agent} (${key}) ${base(was) ?? '-'} -> ${dir ? base(dir) : '(auto)'} by ${by}`);
+  broadcast('focus', { sid: s.id });
+}
+
+/** "terminus-2" or "terminus" (the pad key) → a folder under the projects dir. Exact folder name wins. */
+async function projectNamed(q: string): Promise<string | null> {
+  const want = q.trim().toLowerCase();
+  if (!want) return null;
+  const rows = (await listProjects()).filter((r) => r.git);
+  const key = (n: string) => n.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, '');
+  const hit = rows.find((r) => r.name.toLowerCase() === want) ?? rows.find((r) => !r.worktree && key(r.name) === key(want));
+  return hit?.dir ?? null;
+}
+
+/** What the agent is told, once per prompt, when this chat's focus is locked. Empty when it's on Auto. */
+function focusNote(s: ClaudeSession): string {
+  const c = repoChoice(s);
+  const key = chatKey(s);
+  if (!c.pinned || !c.dir) { if (store.told[key]) { delete store.told[key]; saveState(); } return ''; }
+  const info = repoInfo(c.dir);
+  const name = base(c.dir)!;
+  const proj = info?.project ?? name.toLowerCase();
+  const prev = store.told[key];
+  const lines: string[] = [];
+  if (prev && prev !== c.dir) lines.push(`Terminus focus changed: Allison moved this chat from "${base(prev)}" to "${name}". Re-orient: read ${name}'s CLAUDE.md if you haven't this session.`);
+  lines.push(`Terminus focus: Allison has this chat locked to the project "${name}" (${c.dir.replace(homedir(), '~')}${info?.worktreeOf ? `, a worktree of ${info.worktreeOf}` : ''}${info?.branch ? `, branch ${info.branch}` : ''}). When she says "the project", "this repo" or "here", she means ${name}, even if you're reading files elsewhere. Her message wins if it names another project. Scratchpad: ~/.terminus/projects/${proj}/ (run terminus-pad).`);
+  if (prev !== c.dir) { store.told[key] = c.dir; saveState(); }
+  return lines.join('\n');
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
@@ -112,7 +157,7 @@ function summary(s: ClaudeSession) {
     state: state(s, t), status: s.status,
     title: m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
     prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
-    repo: base(repoChoice(s).dir),
+    ...(({ dir, pinned }) => ({ repo: base(dir), focusLocked: pinned }))(repoChoice(s)),
     ctx: readStatus(s.id)?.ctx?.pct,
     subagents: subagentsOf(s.transcript).map(({ result, ...x }) => x),
     notice: facts.get(s.id)?.notice,
@@ -191,7 +236,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       chrome: ch,
       prompt,
       ask: s.waiting ? t?.meta.pending ?? null : null,
-      repo: info ? { ...info, pinned: choice.pinned, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
+      repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
       first: t?.events[0]?.n ?? 0,
       events: t ? t.since(since) : [],
@@ -211,6 +256,14 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === '/api/events') return subscribe(req, res);
   if (path === '/api/prefs') return json(res, getPrefs());
+  if (path === '/api/focus') {
+    const sid = url.searchParams.get('sid'), pane = url.searchParams.get('pane');
+    const s = sessions.find((x) => (sid && x.id === sid)) ?? sessions.find((x) => pane && x.paneId === pane);
+    if (url.searchParams.has('hook')) return send(res, 200, s && who.who === 'local' ? focusNote(s) : '', 'text/plain; charset=utf-8');
+    if (!s) return json(res, { error: 'no such session' }, 404);
+    const c = repoChoice(s); const info = c.dir ? repoInfo(c.dir) : null;
+    return json(res, { agent: s.agent, chat: chatKey(s), locked: c.pinned, since: c.since, by: c.by, name: base(c.dir) ?? null, dir: c.dir ?? null, project: info?.project ?? null });
+  }
   if (path === '/api/pad') {
     const p = url.searchParams.get('project');
     if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
@@ -432,6 +485,9 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       if (m[2] === 'send') {
         const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
         if (!text.trim()) return { error: 'empty message', status: 400 };
+        // Automatic but concrete: what she was looking at when she spoke becomes the chat's locked focus.
+        const fc = repoChoice(s);
+        if (!fc.pinned && fc.source === 'touched' && fc.dir) setFocus(s, fc.dir, 'send');
         // Look at Claude Code's input box before typing into it.
         const ch = chrome(s.paneId);
         if (ch?.picker) return { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then send.`, code: 'picker' };
@@ -456,15 +512,16 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       return json(res, { ok: true, ...out, chrome: after, ms: Date.now() - t0 });
     }
     const pin = path.match(/^\/api\/session\/([0-9a-f-]{36})\/repo$/);
-    if (pin) {
-      if (body.dir) {
-        const dir = projectDirOf(String(body.dir));
-        if (!dir || !existsSync(dir)) return json(res, { error: 'not a project folder' }, 400);
-        store.pins[pin[1]] = dir;
-      } else delete store.pins[pin[1]];
-      saveState();
-      log(`pin ${pin[1].slice(0, 8)} -> ${body.dir ? base(String(body.dir)) : '(auto)'}`);
-      return json(res, { ok: true });
+    if (pin || path === '/api/focus') {
+      // Terminus sends a session id; terminus-pad (inside the agent's pane) sends its tmux pane.
+      const s = pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
+      if (!s) return json(res, { error: 'no such session (is this a Terminus-visible tmux chat?)' }, 404);
+      let dir: string | null = null;
+      if (body.dir) dir = projectDirOf(String(body.dir));
+      else if (body.project && body.project !== 'auto') dir = await projectNamed(String(body.project));
+      if ((body.dir || (body.project && body.project !== 'auto')) && (!dir || !existsSync(dir))) return json(res, { error: `no project called "${body.project ?? body.dir}"` }, 400);
+      setFocus(s, dir, pin ? 'allison' : String(body.by ?? 'agent').slice(0, 20));
+      return json(res, { ok: true, focus: dir ? base(dir) : null });
     }
     if (path === '/api/pad' || path === '/api/pad/prompts') {
       const p = body.project;
