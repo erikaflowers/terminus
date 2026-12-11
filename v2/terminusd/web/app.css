@@ -696,3 +696,23 @@ details.past summary { cursor: pointer; font-size: 13px; color: var(--text-secon
 .msg-assistant.in-work { font-size: 13px; line-height: 1.45; color: var(--text-secondary); padding: 4px 4px 2px; }
 .msg-assistant.in-work :is(h1, h2, h3) { font-size: 13.5px; }
 @media (max-width: 760px) { .work-meta { max-width: 42%; } }
+
+/* ── Scratchpad: notes + prompt hopper per project (pad.js) ── */
+.pad h3 { align-items: center; gap: 8px; }
+.pad-tabs { display: inline-flex; border: 1px solid var(--border); border-radius: calc(7px * var(--round)); overflow: hidden; text-transform: none; letter-spacing: 0; font-weight: 500; }
+.pad-tabs button { font-size: 11.5px; padding: 2px 9px; white-space: nowrap; color: var(--text-secondary); }
+.pad-tabs button.on { background: var(--text-primary); color: var(--bg-primary); }
+.pad-tabs i { font-style: normal; font-variant-numeric: tabular-nums; }
+.pad-notes, .pad-add textarea, .pp-edit { display: block; width: 100%; border: 1px solid var(--border); border-radius: calc(8px * var(--round)); background: var(--input-bg); color: var(--text-primary); font: inherit; font-size: 13.5px; line-height: 1.5; padding: 8px 10px; resize: vertical; }
+.pad-notes { min-height: 90px; }
+.pad-notes:focus, .pad-add textarea:focus, .pp-edit:focus { outline: none; border-color: var(--accent); }
+.pad-conflict { margin-top: 6px; font-size: 12.5px; padding: 6px 8px; border-radius: calc(7px * var(--round)); background: var(--warning-bg); color: var(--warning-ink); border: 1px solid var(--warning-line); }
+.pad-list { display: flex; flex-direction: column; gap: 6px; max-height: 46vh; overflow-y: auto; }
+.pp { border: 1px solid var(--border-light); border-radius: calc(8px * var(--round)); padding: 8px 10px; background: var(--bg-primary); }
+.pp-text { font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.pp-acts { display: flex; gap: 5px; margin-top: 7px; flex-wrap: wrap; }
+.pp-acts .btn.sm { padding: 3px 8px; font-size: 12px; }
+.pad-add { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; margin-top: 8px; }
+.pad-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 6px; min-height: 16px; font-size: 11.5px; color: var(--text-muted); }
+.pad-st .linkish { font-size: 11.5px; }
+.pad-path { font-size: 11.5px; color: var(--text-muted); }

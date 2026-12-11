@@ -150,6 +150,7 @@ function cards(): Map<string, Card> {
 // ── Repo info ────────────────────────────────────────────────────────────────
 export interface RepoInfo {
   dir: string; name: string; path: string; worktreeOf?: string; branch?: string; slug?: string;
+  project: string; // scratchpad key: the main checkout's folder name, lower-cased (pad.ts)
   dirty: number; ahead?: number; behind?: number;
   commits: { hash: string; subject: string; author: string; agent?: string; when: string }[];
   docs: string[]; services: Service[]; card?: Card;
@@ -203,6 +204,7 @@ export function repoInfo(dir: string): RepoInfo | null {
   const info: RepoInfo = {
     dir, name: basename(top), path: tidy(top),
     worktreeOf: mainDir !== top ? basename(mainDir) : undefined,
+    project: basename(mainDir).toLowerCase().replace(/[^a-z0-9._-]+/g, '-').replace(/^[^a-z0-9]+/, ''),
     branch: git(dir, ['branch', '--show-current']) || git(dir, ['rev-parse', '--short', 'HEAD']),
     slug,
     dirty: git(dir, ['status', '--porcelain']).split('\n').filter(Boolean).length,

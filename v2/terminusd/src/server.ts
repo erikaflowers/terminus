@@ -48,6 +48,7 @@ import { subagentsOf, subagentEvents } from './subagents.ts';
 import { saveUpload, readUpload, MAX_UPLOAD } from './uploads.ts';
 import { pastConversations } from './history.ts';
 import { getPrefs, setPrefs } from './prefs.ts';
+import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -127,7 +128,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
@@ -210,6 +211,11 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === '/api/events') return subscribe(req, res);
   if (path === '/api/prefs') return json(res, getPrefs());
+  if (path === '/api/pad') {
+    const p = url.searchParams.get('project');
+    if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
+    return json(res, getPad(p));
+  }
   if (path === '/api/history') {
     const cwd = url.searchParams.get('cwd') ?? '';
     const live = new Set(sessions.map((s) => s.id));
@@ -459,6 +465,19 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       saveState();
       log(`pin ${pin[1].slice(0, 8)} -> ${body.dir ? base(String(body.dir)) : '(auto)'}`);
       return json(res, { ok: true });
+    }
+    if (path === '/api/pad' || path === '/api/pad/prompts') {
+      const p = body.project;
+      if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
+      if (path === '/api/pad') {
+        if (typeof body.notes !== 'string') return json(res, { error: 'notes missing' }, 400);
+        const r = saveNotes(p, body.notes, String(body.base ?? ''));
+        if (r.ok) { log(`pad ${p} notes ${body.notes.length} chars`); broadcast('pad', { project: p }); }
+        return json(res, r, r.ok ? 200 : 409);
+      }
+      const r: any = promptOp(p, String(body.op ?? ''), body.id ? String(body.id) : undefined, body.text, typeof body.at === 'number' ? body.at : undefined);
+      if (r.ok) { log(`pad ${p} prompt ${body.op}`); broadcast('pad', { project: p }); }
+      return json(res, r, r.ok ? 200 : 409);
     }
     if (path === '/api/prefs') {
       const r = setPrefs(body);

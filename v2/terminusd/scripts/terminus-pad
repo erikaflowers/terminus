@@ -1,0 +1,31 @@
+#!/bin/bash
+# terminus-pad: find Allison's Terminus scratchpad for the repo you're in (or the folder given).
+# Notes and a prompt hopper live per project, not per agent, at
+#   ~/.terminus/projects/<project>/notes.md and prompts.md
+# where <project> is the repo's main checkout folder name, lower-cased (worktrees share it).
+# Read or edit them only when she asks. In prompts.md, prompts are separated by a line holding only "---".
+#
+#   terminus-pad            paths, then both files
+#   terminus-pad path       just the two paths
+#   terminus-pad notes      just the notes
+#   terminus-pad prompts    just the prompts
+#   terminus-pad -C <dir>   for another folder
+set -u
+dir=$PWD
+if [ "${1:-}" = "-C" ]; then dir=${2:?folder}; shift 2; fi
+common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "terminus-pad: $dir is not in a git repo, so it has no scratchpad." >&2; exit 1; }
+case $common in */.git) main=${common%/.git} ;; *) main=$(git -C "$dir" rev-parse --show-toplevel) ;; esac
+project=$(basename "$main" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//')
+base="$HOME/.terminus/projects/$project"
+notes="$base/notes.md"; prompts="$base/prompts.md"
+case "${1:-all}" in
+  path) echo "$notes"; echo "$prompts" ;;
+  notes) [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)" ;;
+  prompts) [ -f "$prompts" ] && cat "$prompts" || echo "(no prompts yet)" ;;
+  all)
+    echo "Terminus scratchpad for \"$project\""
+    echo "notes:   $notes"; echo "prompts: $prompts"; echo
+    echo "── notes ──"; [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)"; echo
+    echo "── prompts ──"; [ -f "$prompts" ] && cat "$prompts" || echo "(no prompts yet)" ;;
+  *) sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

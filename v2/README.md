@@ -67,9 +67,11 @@ The host service. It finds every tmux pane and Claude Code session on the host, 
 
 - **Skins:** Bauhaus (default), Bauhaus Night and Warm Earth (the original look). Pick one from "Terminus 2.0" at the foot of the sidebar. The choice is saved on the Mini in `~/.terminus/prefs.json` (`GET`/`POST /api/prefs`) and pushed to every open device over the live feed. `app.css` holds the layout plus the Warm Earth tokens; `web/skins.css` remaps the tokens per skin. Fonts: Geist and Geist Mono, self-hosted in `web/fonts/` (OFL). In the Bauhaus skins an agent's state is a shape as well as a colour: blue circle working, yellow diamond needs you, grey square idle.
 
+- **Scratchpad:** notes and a prompt hopper per project (the repo's main checkout, so worktrees and agents share them), at the top of the inspector and on a project's page. Stored on the Mini as `~/.terminus/projects/<project>/notes.md` and `prompts.md` (prompts separated by a line with only `---`); `GET /api/pad?project=`, `POST /api/pad` (notes, with the version it was based on: an agent's edit in between gives her "Use theirs / Keep mine"), `POST /api/pad/prompts` (add, edit, delete, up, take). "To box" moves a prompt into the input box; nothing is sent by itself. Agents find the files with `scripts/terminus-pad` (installed as a copy in `~/.local/bin`), and the Mini's `~/.claude/CLAUDE.md` tells every session about them.
+
 Gap list (what Terminus 1 and Claude Code do that this doesn't yet): `docs/gap-sweep-2026-12-10.md`.
 
-Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `src/prefs.ts` (skin choice), `web/` (plain HTML/CSS/JS; `skins.css` for the looks).
+Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `src/prefs.ts` (skin choice), `src/pad.ts` (scratchpad), `web/` (plain HTML/CSS/JS; `skins.css` for the looks).
 
 ## app (Terminus 2.app, the desktop shell)
 

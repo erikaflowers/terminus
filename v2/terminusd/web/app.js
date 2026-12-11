@@ -829,6 +829,10 @@ function renderInspector() {
   }
   const s = convo?.session; const m = convo?.meta;
   if (!s) { el.innerHTML = ''; return; }
+  // The scratchpad sits on top and is never redrawn by polls (pad.js); the rest goes in #insp-main.
+  let main = el.querySelector(':scope > #insp-main');
+  if (!main) { el.innerHTML = '<div id="pad"></div><div id="insp-main"></div>'; main = el.querySelector('#insp-main'); }
+  mountPad(el.querySelector('#pad'), convo.repo);
   const tasks = m?.todos?.length ? m.todos : (m?.tasks ?? []).map((t) => ({ text: t.text, status: t.done ? 'completed' : 'pending' }));
   const todos = tasks.length ? tasks.map((t) => `<div class="todo ${esc(t.status)}"><span class="box">${t.status === 'completed' ? '✓' : ''}</span><span>${esc(t.text)}</span></div>`).join('') : '<div class="empty">No checklist in this session yet.</div>';
   const bg = s.bg?.length ? `<div class="insp-sec"><h3>Running in background <span>${s.bg.length}</span></h3>${s.bg.map((b) => `<div class="bg-row"><span class="m-dot"></span><span>${esc(b.desc || b.kind || 'task')}</span><span class="ts">${esc(b.status || '')}</span></div>`).join('')}<button class="btn sm ghost" data-cmd="/tasks" style="margin-top:6px">Manage in /tasks</button></div>` : '';
@@ -849,8 +853,8 @@ function renderInspector() {
       <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}
     <div class="insp-acts"><button class="btn sm ghost" data-end="1">End session…</button></div></div>`;
-  if (el.dataset.html !== html && !el.contains(document.activeElement)) { el.innerHTML = html; el.dataset.html = html; bindRepo(el); bindMissions(el); bindInspActs(el);
-    const pd = el.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
+  if (main.dataset.html !== html && !main.contains(document.activeElement)) { main.innerHTML = html; main.dataset.html = html; bindRepo(main); bindMissions(main); bindInspActs(main);
+    const pd = main.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
 }
 
 /** Past conversations (one folder, or all) with Resume buttons. */
@@ -1066,7 +1070,7 @@ async function renderProject() {
     <div class="files">${up}${entries || '<div class="empty">Empty folder.</div>'}</div>
     <p class="ts" style="margin-top:8px">Markdown files open here. Other files are listed by name only.</p></div>`;
   for (const a of document.querySelectorAll('.files a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); };
-  if (r) { const el = $('inspector'); el.innerHTML = repoHTML({ ...r, candidates: [], pinned: false }).replace(/<select[\s\S]*?<\/select>/, ''); el.dataset.html = ''; for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); }; }
+  if (r) { const el = $('inspector'); el.innerHTML = '<div id="pad"></div>' + repoHTML({ ...r, candidates: [], pinned: false }).replace(/<select[\s\S]*?<\/select>/, ''); el.dataset.html = ''; mountPad(el.querySelector('#pad'), r); for (const a of el.querySelectorAll('a[data-doc]')) a.onclick = (e) => { e.preventDefault(); openDoc(d.dir, a.dataset.doc); }; }
   else $('inspector').innerHTML = `<div class="insp-sec"><h3>Not a git repo</h3><div class="soon">${esc(name)} isn't under git, so there's no branch, history or GitHub link.</div></div>`;
 }
 
