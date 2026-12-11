@@ -103,7 +103,7 @@ const history = JSON.parse(localStorage.getItem('terminus.history') || '[]');
 const drafts = {};             // unsent text per session
 
 function newConvo(id) {
-  return { id, seq: 0, first: 0, oldest: 0, results: new Map(), pending: [], lastDay: '', toolsEl: null, session: null, meta: null, prompt: null, loaded: false };
+  return { id, seq: 0, first: 0, oldest: 0, results: new Map(), pending: [], lastDay: '', toolsEl: null, since: [], session: null, meta: null, prompt: null, loaded: false };
 }
 
 let view = 'factory';        // factory | map | projects | project | convo
@@ -190,7 +190,7 @@ async function loadConvo() {
     markAgentTools(c);
     c.seq = Math.max(c.seq, d.seq);
     c.loaded = true;
-    renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus();
+    renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus(); refreshWork();
   } catch (e) {
     if (!e.status) setOnline(false);
     // /clear (or /resume) gives the same Claude Code a new session id: follow it in the same pane.
@@ -651,7 +651,9 @@ function toolNode(e) {
   const det = document.createElement('details');
   det.className = 'tool pending';
   det.dataset.id = e.id;
-  const name = e.name.startsWith('mcp__') ? e.name.split('__')[1] : e.name;
+  const name = shortTool(e.name);
+  det.dataset.name = name;
+  if (e.t) det.dataset.t = new Date(e.t).getTime();
   let body = '';
   if (e.diff) {
     const lines = (t, c, p) => t.split('\n').map((x) => `<span class="${c}">${p} ${esc(x)}</span>`).join('');
@@ -669,6 +671,55 @@ function applyResult(det, r) {
   if (r.text && !det.querySelector('.result')) det.insertAdjacentHTML('beforeend', `<div class="lbl result">${r.error ? 'Error' : 'Result'}</div><pre>${esc(r.text)}</pre>`);
 }
 
+// ── Work blocks: a stretch of tool steps shown as one line ───────────────────
+// "Worked · 23 steps · Bash 9, Read 8, Edit 6 · 4 min". While it's the agent's live stretch it says
+// what it is doing now. Open it for the steps (each still opens for its detail).
+const dirtyWork = new Set();
+function workNode() {
+  const g = document.createElement('details');
+  g.className = 'work';
+  g.innerHTML = '<summary><span class="work-mark"></span><span class="work-t"></span><span class="work-meta"></span></summary><div class="tools"></div>';
+  return g;
+}
+const shortTool = (n) => (n.startsWith('mcp__') ? n.split('__')[1] : n);
+function paintWork(g) {
+  const steps = [...g.querySelectorAll(':scope > .tools > details.tool')];
+  if (!steps.length) return;
+  const by = new Map();
+  for (const d of steps) { const n = d.dataset.name || 'Tool'; by.set(n, (by.get(n) || 0) + 1); }
+  const top = [...by].sort((a, b) => b[1] - a[1]);
+  const mix = top.slice(0, 3).map(([n, k]) => `${n} ${k}`).join(', ') + (top.length > 3 ? `, +${top.length - 3} more` : '');
+  const failed = steps.filter((d) => d.classList.contains('err')).length;
+  const agents = by.get('Agent') || by.get('Task') || 0;
+  const t0 = Number(steps[0].dataset.t) || 0, t1 = Number(steps[steps.length - 1].dataset.t) || 0;
+  const mins = t0 && t1 ? Math.round((t1 - t0) / 60000) : 0;
+  const live = g.classList.contains('live');
+  const now = live ? (steps.filter((d) => d.classList.contains('pending')).pop() || steps[steps.length - 1]) : null;
+  const n = steps.length;
+  const head = live ? `Working · ${esc(now.querySelector('.ttitle')?.textContent || '')}`
+    : n === 1 ? `${esc(steps[0].dataset.name)} · ${esc(steps[0].querySelector('.ttitle')?.textContent || '')}`
+    : `Worked · ${n} steps`;
+  const meta = [n > 1 && !live ? esc(mix) : live ? `${n} step${n > 1 ? 's' : ''}` : '', agents ? `⑂ ${agents} agent${agents > 1 ? 's' : ''}` : '', mins >= 1 ? `${mins} min` : '', failed ? `<b class="work-err">${failed} failed</b>` : '']
+    .filter(Boolean).join(' · ');
+  setHTML(g.querySelector('.work-t'), head);
+  setHTML(g.querySelector('.work-meta'), meta);
+}
+/** The last block in the chat is "live" while the agent works and nothing she said came after it. */
+function refreshWork() {
+  const chat = $('chat'); if (!chat) return;
+  const blocks = chat.querySelectorAll(':scope > .work');
+  const last = blocks[blocks.length - 1];
+  let live = false;
+  if (last && convo?.session?.state === 'working') {
+    live = true;
+    for (let x = last.nextElementSibling; x; x = x.nextElementSibling) if (x.classList.contains('msg-user')) { live = false; break; }
+  }
+  for (const b of chat.querySelectorAll(':scope > .work.live')) if (b !== last || !live) { b.classList.remove('live'); dirtyWork.add(b); }
+  if (last && live && !last.classList.contains('live')) { last.classList.add('live'); dirtyWork.add(last); }
+  for (const g of dirtyWork) paintWork(g);
+  dirtyWork.clear();
+}
+
 /** Build nodes for a run of events. Returns a fragment; tracks day dividers and tool groups. */
 function buildNodes(events, state) {
   const frag = document.createDocumentFragment();
@@ -676,27 +727,39 @@ function buildNodes(events, state) {
     if (e.kind === 'result') {
       convo.results.set(e.id, e);
       const det = (state.root || document).querySelector?.(`details.tool[data-id="${CSS.escape(e.id)}"]`) || frag.querySelector(`details.tool[data-id="${CSS.escape(e.id)}"]`);
-      if (det) applyResult(det, e);
+      if (det) { applyResult(det, e); const w = det.closest('.work'); if (w) dirtyWork.add(w); }
       continue;
     }
     const day = e.t ? new Date(e.t).toDateString() : '';
     if (day && day !== state.lastDay) {
       const dv = document.createElement('div'); dv.className = 'divider';
       dv.textContent = new Date(e.t).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
-      frag.appendChild(dv); state.lastDay = day; state.toolsEl = null;
+      frag.appendChild(dv); state.lastDay = day; state.toolsEl = null; state.since = [];
     }
     if (e.kind === 'tool' && e.name === 'SendUserFile' && e.files?.length) {
       // Files the agent handed her: shown as attachments in the conversation, not as a tool step.
-      frag.appendChild(sentNode(e)); state.toolsEl = null;
+      frag.appendChild(sentNode(e)); state.toolsEl = null; state.since = [];
       continue;
     }
     if (e.kind === 'tool') {
-      if (!state.toolsEl) { state.toolsEl = document.createElement('div'); state.toolsEl.className = 'tools'; frag.appendChild(state.toolsEl); }
+      // One "work" block per stretch of a turn. Narration the agent wrote between steps ("Now let me
+      // check…") folds into the block too, the way /focus shows it: only the turn's last words stay out.
+      if (state.toolsEl && state.since?.length && state.since.every((x) => x.classList?.contains('msg-assistant'))) {
+        for (const x of state.since) { x.classList.add('in-work'); state.toolsEl.appendChild(x); }
+      } else if (state.toolsEl && state.since?.length) state.toolsEl = null;
+      state.since = [];
+      if (!state.toolsEl) { const g = workNode(); state.toolsEl = g.querySelector('.tools'); frag.appendChild(g); }
       state.toolsEl.appendChild(toolNode(e));
+      dirtyWork.add(state.toolsEl.parentElement);
       continue;
     }
     const n = eventNode(e);
-    if (n) { frag.appendChild(n); state.toolsEl = null; }
+    if (n) {
+      frag.appendChild(n);
+      if (e.kind === 'assistant' && state.toolsEl) (state.since ||= []).push(n);
+      else if (state.toolsEl && (e.kind === 'user' || e.kind === 'compact' || e.kind === 'command')) { state.toolsEl = null; state.since = []; }
+      else if (state.toolsEl) (state.since ||= []).push(n);
+    }
     if (e.kind === 'user' && state === convo && convo.pending.length) checkLanded(convo.pending.shift(), e.text);
   }
   return frag;
@@ -712,6 +775,7 @@ function appendEvents(events, first) {
   const frag = buildNodes(events, Object.assign(convo, { root: chat }));
   // A tool group still open at the end of the chat continues across polls.
   chat.appendChild(frag);
+  refreshWork();
   if (stick) toBottom(false); else if (!first) $('jump').hidden = false;
 }
 
@@ -725,8 +789,9 @@ async function loadEarlier() {
     if (convo !== c || !d.events.length) { c.oldest = c.first; return; }
     const chat = $('chat'), sc = $('scroll');
     const h0 = sc.scrollHeight;
-    const frag = buildNodes(d.events, { lastDay: '', toolsEl: null, root: chat });
+    const frag = buildNodes(d.events, { lastDay: '', toolsEl: null, since: [], root: chat });
     chat.insertBefore(frag, chat.firstChild);
+    refreshWork();
     sc.scrollTop += sc.scrollHeight - h0;
     c.oldest = d.events[0].n;
   } catch { /* try again on next scroll */ }

@@ -678,3 +678,21 @@ details.past summary { cursor: pointer; font-size: 13px; color: var(--text-secon
 @media (pointer: coarse) { .nav-pin { opacity: .5; } }
 .nav-panes summary { cursor: pointer; list-style: none; }
 .nav-panes summary::-webkit-details-marker { display: none; }
+
+/* ── Work blocks: a stretch of tool steps as one line (app.js paintWork) ── */
+.work { border: 1px solid var(--border-light); background: var(--bg-card); border-radius: calc(9px * var(--round)); font-size: 13.5px; }
+.work > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; padding: 7px 11px; color: var(--text-secondary); min-width: 0; }
+.work > summary::-webkit-details-marker { display: none; }
+.work > summary:hover { color: var(--text-primary); }
+.work-mark { width: 8px; height: 8px; flex: none; border-radius: 1px; background: var(--idle); transition: transform .2s; }
+.work[open] .work-mark { transform: rotate(45deg); }
+.work.live .work-mark { border-radius: 50%; background: var(--live); box-shadow: 0 0 0 3px var(--live-ring); animation: pulse 1.6s ease-in-out infinite; }
+.work-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.work.live .work-t { color: var(--text-primary); }
+.work-meta { flex: none; font-size: 12px; color: var(--text-muted); white-space: nowrap; font-variant-numeric: tabular-nums; max-width: 50%; overflow: hidden; text-overflow: ellipsis; }
+.work-err { color: var(--error); font-weight: 600; }
+.work > .tools { padding: 4px 8px 8px; border-top: 1px solid var(--border-light); max-height: 60vh; overflow-y: auto; }
+.work > .tools > .tool { border-color: var(--border-light); }
+.msg-assistant.in-work { font-size: 13px; line-height: 1.45; color: var(--text-secondary); padding: 4px 4px 2px; }
+.msg-assistant.in-work :is(h1, h2, h3) { font-size: 13.5px; }
+@media (max-width: 760px) { .work-meta { max-width: 42%; } }
