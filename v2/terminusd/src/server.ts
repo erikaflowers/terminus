@@ -197,7 +197,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };

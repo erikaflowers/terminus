@@ -739,7 +739,7 @@ a > code { color: inherit; }
 /* ── Document pane: a project file beside the chat (docpane.js) ──────────── */
 .docpane { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--bg-card); border-left: 1px solid var(--border); }
 .docpane[hidden] { display: none; }
-.shell.doc-open, .shell.doc-open.no-inspector { grid-template-columns: var(--sidebar-w) minmax(340px, 1fr) minmax(420px, 1.15fr); }
+.shell.doc-open, .shell.doc-open.no-inspector { grid-template-columns: var(--sidebar-w) minmax(340px, 1fr) var(--doc-w, minmax(420px, 1.15fr)); }
 .shell.doc-open .inspector { display: none; }
 .dp-head { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border); padding-top: max(12px, env(safe-area-inset-top)); }
 .dp-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -826,3 +826,11 @@ body.hp-dragging, body.hp-dragging * { cursor: grabbing !important; user-select:
 .ph-row.suggested { border-style: dashed; }
 .ph-more { font-size: 12px; color: var(--text-muted); padding-left: 2px; }
 .pad-add-acts { display: flex; gap: 6px; }
+
+/* ── Column resize grip (resize.js): the right column's left edge ── */
+.col-grip { position: fixed; width: 9px; z-index: 30; cursor: col-resize; touch-action: none; }
+.col-grip[hidden] { display: none; }
+.col-grip::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 3px; border-radius: 2px; background: var(--accent); opacity: 0; transition: opacity .12s; }
+.col-grip:hover::after, body.col-resizing .col-grip::after { opacity: .7; }
+body.col-resizing, body.col-resizing * { cursor: col-resize !important; user-select: none; }
+body.col-resizing iframe { pointer-events: none; }
