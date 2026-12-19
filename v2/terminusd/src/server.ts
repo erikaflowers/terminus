@@ -93,6 +93,12 @@ function lockNote(s: ClaudeSession): string {
   const lines: string[] = [];
   if (prev && prev !== c.dir) lines.push(`Terminus focus changed: Allison moved this chat from "${base(prev)}" to "${name}". Re-orient: read ${name}'s CLAUDE.md if you haven't this session.`);
   lines.push(`Terminus focus: Allison has this chat locked to the project "${name}" (${c.dir.replace(homedir(), '~')}${info?.worktreeOf ? `, a worktree of ${info.worktreeOf}` : ''}${info?.branch ? `, branch ${info.branch}` : ''}). When she says "the project", "this repo" or "here", she means ${name}, even if you're reading files elsewhere. Her message wins if it names another project. Scratchpad: ~/.terminus/projects/${proj}/ (run terminus-pad).`);
+  if (validProject(proj)) {
+    try {
+      const h = hopperCounts(proj);
+      if (h.queued + h.doing + h.suggested) lines.push(`Terminus hopper: ${h.queued} queued${h.doing ? `, ${h.doing} in progress` : ''}${h.suggested ? `, ${h.suggested} suggested` : ''}${h.selected ? `, ${h.selected} selected by Allison` : ''}. "The hopper" means this queue. \`terminus-pad hopper\` lists it; \`terminus-pad hopper next 3\` or \`selected\` prints the prompts as one brief (add --start when you begin); \`terminus-pad hopper done <ids>\` archives them when finished. Work items only when she asks.`);
+    } catch { /* no hopper */ }
+  }
   if (prev !== c.dir) { store.told[key] = c.dir; saveState(); }
   return lines.join('\n');
 }
@@ -111,6 +117,7 @@ import { getPrefs, setPrefs } from './prefs.ts';
 import { portrait, portraitKeys } from './portraits.ts';
 import { readFile, saveFile } from './files.ts';
 import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
+import { getHopper, hopperOp, hopperText, hopperCounts } from './hopper.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -190,7 +197,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
@@ -287,6 +294,17 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     if (!s) return json(res, { error: 'no such session' }, 404);
     const c = repoChoice(s); const info = c.dir ? repoInfo(c.dir) : null;
     return json(res, { agent: s.agent, chat: chatKey(s), locked: c.pinned, since: c.since, by: c.by, name: base(c.dir) ?? null, dir: c.dir ?? null, project: info?.project ?? null });
+  }
+  if (path === '/api/hopper' || path === '/api/hopper/text') {
+    const p = url.searchParams.get('project');
+    if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
+    if (path === '/api/hopper/text') {
+      const r = hopperText(p, url.searchParams.get('view') ?? 'list', Number(url.searchParams.get('n')) || 3, (url.searchParams.get('ids') ?? '').split(/[\s,]+/).filter(Boolean));
+      return send(res, 200, r.text + '\n', 'text/plain; charset=utf-8');
+    }
+    const h = getHopper(p);
+    const since = url.searchParams.get('since');
+    return json(res, since && since === h.v ? { same: true, v: h.v } : h);
   }
   if (path === '/api/pad') {
     const p = url.searchParams.get('project');
@@ -583,6 +601,16 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       if (body.path && dir) viewing.set(chatKey(s), { dir, path: String(body.path).slice(0, 400), editing: !!body.editing, saved: body.saved ? String(body.saved) : undefined, at: Date.now() });
       else viewing.delete(chatKey(s));
       return json(res, { ok: true });
+    }
+    if (path === '/api/hopper') {
+      const p = body.project;
+      if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
+      try {
+        const r = hopperOp(p, body);
+        log(`hopper ${p} ${body.op} ${r.touched.join(',') || r.made || ''} by ${body.by ?? 'Allison'}`);
+        broadcast('hopper', { project: p });
+        return json(res, r);
+      } catch (e: any) { return json(res, { error: e.message, ...(e.code === 'gone' ? getHopper(p) : {}) }, e.code === 'gone' ? 409 : 400); }
     }
     if (path === '/api/pad' || path === '/api/pad/prompts') {
       const p = body.project;

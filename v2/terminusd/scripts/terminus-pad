@@ -1,14 +1,15 @@
 #!/bin/bash
 # terminus-pad: find Allison's Terminus scratchpad for this chat's focus project (or the folder given).
-# Notes and a prompt hopper live per project, not per agent, at
-#   ~/.terminus/projects/<project>/notes.md and prompts.md
+# Notes and the hopper (her ordered queue of prompts and ideas) live per project, not per agent, at
+#   ~/.terminus/projects/<project>/notes.md and hopper.md
 # where <project> is the repo's main checkout folder name, lower-cased (worktrees share it).
-# Read or edit them only when she asks. In prompts.md, prompts are separated by a line holding only "---".
+# Read or edit them only when she asks.
 #
-#   terminus-pad            paths, then both files
+#   terminus-pad            paths, the notes, then the hopper queue
 #   terminus-pad path       just the two paths
 #   terminus-pad notes      just the notes
-#   terminus-pad prompts    just the prompts
+#   terminus-pad hopper …   the hopper: list, next [N], selected, show, start, done, add, suggest, edit…
+#                           (terminus-pad hopper help for all of it)
 #   terminus-pad -C <dir>   for another folder
 #   terminus-pad focus      which project Allison has this chat focused on (Terminus sets it)
 #   terminus-pad focus <project>|auto
@@ -37,15 +38,16 @@ common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/
 case $common in */.git) main=${common%/.git} ;; *) main=$(git -C "$dir" rev-parse --show-toplevel) ;; esac
 project=$(basename "$main" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//')
 base="$HOME/.terminus/projects/$project"
-notes="$base/notes.md"; prompts="$base/prompts.md"
+notes="$base/notes.md"; hopper="$base/hopper.md"
+hop() { node "$(dirname "$(realpath "$0")")/terminus-hopper" "$project" "$@"; }
 case "${1:-all}" in
-  path) echo "$notes"; echo "$prompts" ;;
+  path) echo "$notes"; echo "$hopper" ;;
   notes) [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)" ;;
-  prompts) [ -f "$prompts" ] && cat "$prompts" || echo "(no prompts yet)" ;;
+  hopper|prompts) shift; [ "${1:-}" = "help" ] && set -- usage; hop "$@" ;;
   all)
     echo "Terminus scratchpad for \"$project\""
-    echo "notes:   $notes"; echo "prompts: $prompts"; echo
+    echo "notes:  $notes"; echo "hopper: $hopper"; echo
     echo "── notes ──"; [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)"; echo
-    echo "── prompts ──"; [ -f "$prompts" ] && cat "$prompts" || echo "(no prompts yet)" ;;
-  *) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    echo "── hopper ──"; hop list ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

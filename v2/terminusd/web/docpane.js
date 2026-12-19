@@ -9,6 +9,7 @@ const Doc = { dir: null, path: null, data: null, mode: 'view', dirty: false, tex
 
 function openPane(dir, path, line) {
   if (Doc.dirty) saveDoc(true);
+  if (typeof Hop !== 'undefined' && Hop.open) { Hop.open = false; $('docpane').classList.remove('hop'); }
   Object.assign(Doc, { dir, path, data: null, mode: 'view', dirty: false, text: '', base: '', conflict: null, line: Number(line) || 0, saved: null });
   $('shell').classList.add('doc-open');
   const pane = $('docpane');

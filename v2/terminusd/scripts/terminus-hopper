@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// terminus-hopper: the agents' handle on Allison's hopper (an ordered queue of prompts and ideas per
+// project, shown beside the chat in Terminus). Called as `terminus-pad hopper …`, which works out the
+// project; it talks to terminusd on this machine, which owns the file (~/.terminus/projects/<p>/hopper.md).
+//
+//   terminus-pad hopper                  the queue: number, id, first line, flags ([x] = she selected it)
+//   terminus-pad hopper next [N]         the next N queued prompts (default 3) in full, as one brief
+//   terminus-pad hopper selected         the prompts she has checked, in her order, as one brief
+//   terminus-pad hopper show <id|#>...   particular items in full
+//     add --start to next / selected / show to mark them "in progress" (she sees who's on it)
+//   terminus-pad hopper start|stop|done <id|#>...  in progress / back to queued / finished (done archives it)
+//   terminus-pad hopper add "text"       add to the bottom of the queue (only when she asks); "-" reads stdin
+//   terminus-pad hopper suggest "text"   propose an item; she accepts or dismisses it
+//   terminus-pad hopper edit <id> "text" rewrite an item (when she asks)
+//   terminus-pad hopper top <id> | move <id> <position>
+//   terminus-pad hopper select|unselect <id>... | clear   tick or untick for her
+//   terminus-pad hopper restore|accept|delete <id>...
+//   terminus-pad hopper archive [N]      the last N finished items
+//   --by <name>                          who you are (default: your tmux session, e.g. "Renner")
+
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const __filename = fileURLToPath(import.meta.url);
+
+const API = `http://127.0.0.1:${process.env.TERMINUS_PORT || 7870}/api/hopper`;
+const args = process.argv.slice(2);
+const project = args.shift();
+const flag = (f) => { const i = args.indexOf(f); if (i < 0) return false; args.splice(i, 1); return true; };
+const opt = (f) => { const i = args.indexOf(f); if (i < 0) return null; const v = args[i + 1]; args.splice(i, 2); return v; };
+const usage = () => { const src = readFileSync(__filename, 'utf8').split('\n').slice(5, 20).map((l) => l.replace(/^\/\/ ?/, '')).join('\n'); console.log(src); process.exit(2); };
+
+function whoAmI() {
+  const given = opt('--by'); if (given) return given;
+  try {
+    const s = execFileSync('tmux', ['display-message', '-p', '-t', process.env.TMUX_PANE || '', '#S'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const [a, ...rest] = s.split('-');
+    if (a && a !== 'ultron') return a[0].toUpperCase() + a.slice(1) + (rest.length ? ` (${rest.join('-')})` : '');
+  } catch { /* not in tmux */ }
+  return 'agent';
+}
+const by = whoAmI();
+const start = flag('--start');
+
+async function get(view, extra = {}) {
+  const u = new URL(API + '/text'); u.searchParams.set('project', project); u.searchParams.set('view', view);
+  for (const [k, v] of Object.entries(extra)) u.searchParams.set(k, String(v));
+  const r = await fetch(u); if (!r.ok) throw new Error(`terminusd said ${r.status}`); return r.text();
+}
+async function op(body) {
+  const r = await fetch(API, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: JSON.stringify({ project, by, ...body }) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `terminusd said ${r.status}`);
+  return d;
+}
+const textArg = (rest) => { const t = rest.join(' '); if (t === '-' || (!t && !process.stdin.isTTY)) return readFileSync(0, 'utf8'); return t; };
+
+(async () => {
+  if (!project) usage();
+  const [cmd = 'list', ...rest] = args;
+  switch (cmd) {
+    case 'list': case 'ls': process.stdout.write(await get('list')); break;
+    case 'archive': process.stdout.write(await get('done', { n: rest[0] || 10 })); break;
+    case 'next': case 'selected': case 'show': {
+      const extra = cmd === 'next' ? { n: rest[0] || 3 } : cmd === 'show' ? { ids: rest.join(',') } : {};
+      if (cmd === 'show' && !rest.length) usage();
+      const text = await get(cmd, extra);
+      process.stdout.write(text);
+      if (start) {
+        const ids = (text.match(/^## (?:\d+\. )?Hopper item ([a-z0-9]+)/gm) || []).map((l) => l.split(' ').pop());
+        if (ids.length) { await op({ op: 'start', ids }); console.log(`\n(Marked ${ids.join(', ')} in progress for ${by}. Allison sees it in Terminus.)`); }
+      }
+      break;
+    }
+    case 'clear': { await op({ op: 'clear' }); console.log('Cleared her selection.'); break; }
+    case 'start': case 'stop': case 'done': case 'restore': case 'accept': case 'delete': case 'select': case 'unselect': {
+      if (!rest.length) usage();
+      const d = await op(cmd === 'unselect' ? { op: 'select', ids: rest, on: false } : { op: cmd, ids: rest });
+      console.log(`${cmd}: ${d.touched.join(', ')}`); break;
+    }
+    case 'add': case 'suggest': {
+      const t = textArg(rest).trim(); if (!t) usage();
+      const d = await op({ op: 'add', text: t, state: cmd === 'suggest' ? 'suggested' : 'queued' });
+      console.log(`${cmd === 'suggest' ? 'Suggested' : 'Added'} ${d.made}${cmd === 'suggest' ? ' (Allison accepts or dismisses it)' : ''}.`); break;
+    }
+    case 'edit': {
+      const [id, ...t] = rest; const text = textArg(t).trim(); if (!id || !text) usage();
+      const d = await op({ op: 'edit', id, text }); console.log(`Edited ${d.touched[0]}.`); break;
+    }
+    case 'top': case 'move': {
+      const [id, pos] = rest; if (!id || (cmd === 'move' && !pos)) usage();
+      const d = await op({ op: 'move', id, pos: cmd === 'top' ? 'top' : pos }); console.log(`Moved ${d.touched[0]}.`); break;
+    }
+    default: usage();
+  }
+})().catch((e) => { console.error(`terminus-hopper: ${e.message}${/fetch failed/.test(e.message) ? ' (is terminusd running?)' : ''}`); process.exit(1); });

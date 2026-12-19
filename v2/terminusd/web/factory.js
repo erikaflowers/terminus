@@ -372,6 +372,7 @@ function startFeed() {
   es.addEventListener('hook', kick);
   es.addEventListener('state', kick);
   es.addEventListener('pad', (e) => { try { if (JSON.parse(e.data).project === Pad.project) loadPad(); } catch {} });
+  es.addEventListener('hopper', (e) => { try { const p = JSON.parse(e.data).project; if (typeof Hop !== 'undefined' && p === Hop.project) loadHop(); if (p === Pad.project) loadPadHopper(); } catch {} });
   es.addEventListener('focus', (e) => { try { if (typeof current !== 'undefined' && JSON.parse(e.data).sid === current) loadConvo(); } catch {} });
   es.addEventListener('prefs', (e) => { try { applySkin(JSON.parse(e.data).skin); } catch {} });
   es.addEventListener('ping', (e) => { try { notifyPing(JSON.parse(e.data)); } catch {} });
