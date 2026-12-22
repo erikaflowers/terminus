@@ -7,15 +7,20 @@ For the sprint with Allison, Heavy (Relic) and Renner (Terminus). Written 2026-1
 ## Built on the Terminus side
 
 - **Board pane** (`web/board.js`): the ▦ button in a chat's header opens a board beside the chat, in the document pane's place. Pick a board, make one, or go back to the last one used in that chat. It is Relic's own page in a frame.
-- **Board list** (`src/relic.ts`): terminusd asks relicd, because Relic refuses calls from other sites' pages. `TERMINUS_RELIC` sets the address; the default is the preview.
+- **Board list** (`src/relic.ts`): terminusd asks relicd, because Relic refuses calls from other sites' pages. It uses `http://127.0.0.1:5198`; `TERMINUS_RELIC` changes that. The pane and the agents use the public address Relic puts on each board.
 - **The agent knows:** while a board is open, each prompt to that chat carries a line naming the board, its API address and the header to send. "The board" means that one.
 
 Tested against a separate relicd with throwaway boards. An agent given only that line read the board, added a frame with three stickies, and they appeared in the pane.
 
-## Needs Allison's Go
+## Live since 2026-12-22
 
-1. **An https address for Relic.** Terminus is served over https, and a browser won't show an http page inside an https one. Until this exists the pane offers "Open it in its own window". Proposal: a tailnet-only port of its own (Relic uses absolute paths, so it can't be a `:7840/<name>` route; stack doctrine §9c, "Apps on their own port"), with `RELIC_PUBLIC_URL` set to it.
-2. **Relic as a service.** Today it runs by hand in tmux `dev:relic-preview`, with its boards inside a checkout, and does not come back after a reboot. Proposal: a LaunchAgent, a data folder outside any checkout, and a nightly backup.
+- **Address:** `https://julians-mac-mini.taila3dc77.ts.net:5198`, tailnet only. Old `http://` links to 5198 no longer open.
+- **Service:** LaunchAgent `com.macmini.relicd`, from its own checkout `~/claude projects/relic-live` (detached, at `9b2d08c`). Boards are in `~/Relic`. Previews and tests use another port and their own `RELIC_HOME`.
+- **To deploy a version:** `git -C ~/"claude projects"/relic-live checkout --detach <commit>`, then `npm ci && npm run build` in `whiteboard/`, then `launchctl kickstart -k gui/$(id -u)/com.macmini.relicd`.
+- **Backup:** `com.macmini.relic-backup`, 03:40 nightly, dated copies in `~/Backups/relic/` (same disk).
+- **Who can reach it:** any device on the tailnet. Relic has no sign-in and, unlike Terminus, no device list.
+
+The questions and proposals below are parked until Allison picks them up.
 
 ## Proposed for Relic (Heavy)
 
@@ -36,6 +41,6 @@ Tested against a separate relicd with throwaway boards. An agent given only that
 
 ## First sprint, in order
 
-1. Go on the address and the service, then the pane works in the Mac app and on her phone.
-2. Heavy: embedded mode and the selection message. Renner: put the selection in the agent's line.
+1. Done: the address and the service.
+2. Heavy: embedded mode (under way), then the selection message. Renner: put the selection in the agent's line.
 3. One real working session on a board, with Allison and one agent. What gets in the way decides the rest.

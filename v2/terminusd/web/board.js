@@ -58,9 +58,9 @@ function showBoard(b) {
   pane.querySelector('.dp-title b').textContent = b.name;
   pane.querySelector('.dp-where').textContent = 'Relic' + (b.folder ? ' / ' + b.folder : '');
   pane.querySelector('[data-all]').hidden = false; out.hidden = false; out.href = b.url;
-  // A secure page may not show an insecure one inside it, and Relic has no https address yet.
+  // A secure page may not show an insecure one inside it (a Relic running without an https address).
   if (location.protocol === 'https:' && !b.url.startsWith('https:')) {
-    body.innerHTML = `<div class="empty" style="padding:20px">Relic only has a plain http address so far, and this page is https, so the browser won't show the board in here.<br><br><a class="btn sm" href="${esc(b.url)}" target="_blank" rel="noopener">Open it in its own window</a><br><br>The agent is still told which board you picked.</div>`;
+    body.innerHTML = `<div class="empty" style="padding:20px">This Relic gives out a plain http address, and this page is https, so the browser won't show the board in here.<br><br><a class="btn sm" href="${esc(b.url)}" target="_blank" rel="noopener">Open it in its own window</a><br><br>The agent is still told which board you picked.</div>`;
   } else {
     body.innerHTML = '';
     const f = document.createElement('iframe');
