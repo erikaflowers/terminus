@@ -211,8 +211,8 @@ function openRestartMenu(anchor) {
   openPopover(anchor, `<div class="pop-head">Restart ${esc(s.agent)} <span class="dim">Claude Code ${esc(s.version || '')}${s.update ? ` → ${esc(s.update)} or newer` : ''}</span></div>
     ${busy ? `<div class="pop-note">${esc(busy)}</div>` : ''}
     <button class="pop-item" data-fresh="" ${off}><b>Keep the conversation</b><span class="pop-desc">Same chat, model and effort</span></button>
-    <button class="pop-item" data-fresh="1" ${off}><b>Start fresh</b><span class="pop-desc">New chat, on your default model</span></button>
-    <div class="pop-note">Exits, checks for a Claude Code update, and starts again in the same session. After a fresh start, this chat is under Past conversations.</div>`, (pop) => {
+    <button class="pop-item" data-fresh="1" ${off}><b>Start fresh</b><span class="pop-desc">New conversation in this chat, on your default model</span></button>
+    <div class="pop-note">Exits, checks for a Claude Code update, and starts again in the same session. Everything above stays in this chat either way.</div>`, (pop) => {
     for (const b of pop.querySelectorAll('[data-fresh]')) b.onclick = async () => {
       closePopover();
       try { await act(`${c.id}:restart`, () => api(`api/session/${c.id}/restart`, { fresh: !!b.dataset.fresh }), { label: `Restarting ${s.agent}` }); loadConvo(); }
@@ -223,6 +223,19 @@ function openRestartMenu(anchor) {
 
 function renderStatus() {
   const el = $('statusbar'); if (!el || !convo) return;
+  const off = convo.session?.state === 'offline';
+  $('composer')?.classList.toggle('offline', off);
+  if (off) {
+    // Nothing runs, so there's no status to show and no terminal to open. The bar in the chat has the buttons.
+    if (termOpen) closeTerm();
+    const s = convo.session;
+    setHTML(el, `<div class="sb-left"><span class="sb-item">Offline${s.endedAt ? ' · ended ' + esc(ago(s.endedAt)) : ''}</span></div>`);
+    const live = $('livebar'), busy = s.waking || Act.busy(convo.id + ':wake');
+    setHTML(live, busy ? `<span class="spin-txt"><span class="spinner"></span>Starting ${esc(s.agent)}: checking for a Claude Code update first. A big one can take a few minutes.</span>` : s.wakeError ? `<span class="boxwarn">${esc(s.wakeError)}</span>` : '');
+    live.hidden = !(busy || s.wakeError);
+    paintBars(); renderSendState();
+    return;
+  }
   const st = convo.status, ch = convo.chrome;
   const parts = [];
   const sid = convo.id;
@@ -278,7 +291,7 @@ function renderSendState() {
   const send = $('send'), stop = $('stop');
   if (send) {
     const p = Act.phase(sid + ':send');
-    send.disabled = !!p;
+    send.disabled = !!p || convo.session?.state === 'offline';
     send.classList.toggle('is-traversing', p === 'traversing');
     send.textContent = p ? 'Sending…' : 'Send';
   }

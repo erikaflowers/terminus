@@ -410,6 +410,7 @@ export async function rewindCancel(pane: string): Promise<{ ok: boolean }> {
   return { ok: !!chrome(pane)?.input.present };
 }
 
+const SHELL = /^(-?zsh|-?bash|sh|fish|login)$/;
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
 async function exitClaude(pane: string, pid: number, c: Chrome): Promise<boolean> {
   await sendText(pane, '/exit', { clearLines: c.input.text ? c.input.text.split('\n').length : 0, leaveShell: c.input.shell });
@@ -424,15 +425,19 @@ async function exitClaude(pane: string, pid: number, c: Chrome): Promise<boolean
  * Returns once the start command is typed; the caller watches for the new process.
  */
 const UPDATE_CMD = process.env.TERMINUS_UPDATE_CMD ?? 'claude update';
-export async function restartSession(pane: string, pid: number, opts: { resume?: string; model?: string; effort?: string }): Promise<void> {
+export async function restartSession(pane: string, pid: number, opts: StartOpts): Promise<void> {
   paneOk(pane);
   const c = chrome(pane);
   if (!c?.input.present) throw Object.assign(new Error('A menu is open in its terminal. Close it first.'), { code: 'picker' });
   if (c.input.text) throw Object.assign(new Error("The terminal's own input box has text in it. Move it or clear it first."), { code: 'box-has-text', boxText: c.input.text });
   if (!(await exitClaude(pane, pid, c))) throw new Error('Sent /exit, but it is still running (it may be asking about background work). Check the Terminal.');
-  const atShell = () => /^(-?zsh|-?bash|sh|fish|login)$/.test(tmux(['display-message', '-p', '-t', pane, '#{pane_current_command}']).trim());
+  const atShell = () => SHELL.test(tmux(['display-message', '-p', '-t', pane, '#{pane_current_command}']).trim());
   for (let i = 0; i < 20 && !atShell(); i++) await sleep(150);
   if (!atShell()) throw new Error("It quit, but its terminal isn't back at a shell prompt.");
+  typeStart(pane, opts);
+}
+interface StartOpts { resume?: string; model?: string; effort?: string }
+function typeStart(target: string, opts: StartOpts) {
   let cmd = AGENT_CMD;
   if (opts.resume && /^[0-9a-f-]{36}$/.test(opts.resume)) {
     cmd += ` --resume ${opts.resume}`;
@@ -440,8 +445,21 @@ export async function restartSession(pane: string, pid: number, opts: { resume?:
     if (opts.model && /^[a-z0-9.[\]-]+$/i.test(opts.model)) cmd += ` --model '${opts.model}'`;
     if (opts.effort && EFFORTS.includes(opts.effort)) cmd += ` --effort ${opts.effort}`;
   }
-  tmux(['send-keys', '-t', pane, '-l', `${UPDATE_CMD}; ${cmd}`]);
-  tmux(['send-keys', '-t', pane, 'Enter']);
+  tmux(['send-keys', '-t', target, '-l', `${UPDATE_CMD}; ${cmd}`]);
+  tmux(['send-keys', '-t', target, 'Enter']);
+}
+
+/** Start an offline chat's agent again, under the same tmux name so it's the same chat. */
+export function wake(name: string, cwd: string, opts: StartOpts) {
+  if (!/^[A-Za-z0-9_-]{1,60}$/.test(name)) throw new Error('bad session name');
+  if (!existsSync(cwd)) throw new Error("that chat's folder is gone");
+  if (!hasSession(name)) { tmux(['new-session', '-d', '-s', name, '-c', cwd]); typeStart(`=${name}:`, opts); return; }
+  // Its tmux session is still open (Claude Code quit, the terminal stayed): use a pane that's at a shell prompt.
+  const free = tmux(['list-panes', '-s', '-t', `=${name}`, '-F', '#{pane_id} #{pane_current_command}']).trim().split('\n').map((l) => l.split(' ')).find(([, c]) => SHELL.test(c));
+  if (!free) throw new Error(`Its terminal (tmux ${name}) is busy with something else.`);
+  tmux(['send-keys', '-t', free[0], 'C-u']);
+  tmux(['send-keys', '-t', free[0], '-l', `cd '${cwd.replace(/'/g, `'\\''`)}'`]); tmux(['send-keys', '-t', free[0], 'Enter']);
+  typeStart(free[0], opts);
 }
 
 /** End a Claude Code session: /exit, wait for it to quit, then close its tmux session if nothing else is in it. */
@@ -454,7 +472,7 @@ export async function endSession(pane: string, pid: number): Promise<{ ok: boole
   try {
     const sess = tmux(['display-message', '-p', '-t', pane, '#{session_name}']).trim();
     const panes = tmux(['list-panes', '-s', '-t', `=${sess}`, '-F', '#{pane_current_command}']).trim().split('\n');
-    if (panes.length === 1 && /^(-?zsh|-?bash|sh|fish|login)$/.test(panes[0])) { tmux(['kill-session', '-t', `=${sess}`]); return { ok: true, closedTmux: sess }; }
+    if (panes.length === 1 && SHELL.test(panes[0])) { tmux(['kill-session', '-t', `=${sess}`]); return { ok: true, closedTmux: sess }; }
   } catch { /* already gone */ }
   return { ok: true };
 }

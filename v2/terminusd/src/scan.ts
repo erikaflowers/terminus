@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 
 const HOME = homedir();
 const SESSIONS_DIR = join(HOME, '.claude', 'sessions');
-const PROJECTS_DIR = join(HOME, '.claude', 'projects');
+export const PROJECTS_DIR = join(HOME, '.claude', 'projects');
 
 export interface Pane {
   paneId: string;      // %8
@@ -77,7 +77,7 @@ function findTranscript(id: string, cwd: string): string | undefined {
 
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-function identify(cwd: string, tmuxSession?: string): { agent: string; agentKey: string; group: string } {
+export function identify(cwd: string, tmuxSession?: string): { agent: string; agentKey: string; group: string } {
   const m = cwd.match(/\/agent-([a-z0-9]+)(?:\/|$)/i);
   if (m) {
     const key = m[1].toLowerCase();

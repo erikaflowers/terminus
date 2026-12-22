@@ -3,6 +3,7 @@
 // assumption about it lives in this file. Unknown entry types are skipped, never fatal.
 
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
+import { StringDecoder } from 'node:string_decoder';
 import { redact } from './redact.ts';
 import { projectDirOf } from './repo.ts';
 
@@ -36,7 +37,7 @@ export interface Meta {
 }
 
 const MAX_EVENTS = 4000;
-const MAX_TEXT = 6000;
+const MAX_TEXT = 60_000; // the archive outlives Claude Code's own copy, so messages are kept whole
 const MAX_RESULT = 3000;
 const URL_RE = /https?:\/\/[^\s)<>\]"'`]+/g;
 
@@ -96,13 +97,14 @@ export class Transcript {
   path: string;
   offset = 0;
   partial = '';
+  private dec = new StringDecoder('utf8'); // a character can straddle two reads
   events: Ev[] = [];
   seq = 0;
   meta: Meta = { prs: [], files: [], links: [], touched: {} };
 
   sidechain: boolean;           // subagent transcripts are all sidechain lines; read them
   pings: { t: string; text: string }[] = []; // PushNotification calls not yet passed on (server drains this)
-  private cmd: { t: string; text: string } | null = null; // a slash command whose output hasn't come yet
+  private cmd: { t: string; text: string; rec: string } | null = null; // a slash command whose output hasn't come yet
   private primed = false;       // the first read is history: don't ping for it
 
   constructor(path: string, opts: { sidechain?: boolean } = {}) {
@@ -114,7 +116,7 @@ export class Transcript {
   update(): boolean {
     let size: number;
     try { size = statSync(this.path).size; } catch { return false; }
-    if (size < this.offset) { this.offset = 0; this.partial = ''; this.cmd = null; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
+    if (size < this.offset) { this.offset = 0; this.partial = ''; this.dec = new StringDecoder('utf8'); this.cmd = null; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
     if (size === this.offset) return false;
     const fd = openSync(this.path, 'r');
     try {
@@ -124,7 +126,7 @@ export class Transcript {
         const n = readSync(fd, buf, 0, Math.min(CHUNK, size - this.offset), this.offset);
         if (n <= 0) break;
         this.offset += n;
-        const text = this.partial + buf.toString('utf8', 0, n);
+        const text = this.partial + this.dec.write(buf.subarray(0, n));
         const lines = text.split('\n');
         this.partial = lines.pop() ?? '';
         for (const l of lines) if (l) this.ingest(l);
@@ -135,15 +137,22 @@ export class Transcript {
     return true;
   }
 
-  private push(e: any) {
+  /** Everything read since the last drain, for the archive. eid = the record's uuid + its place in that record. */
+  private fresh: { eid: string; ev: any }[] = [];
+  private rec = ''; private recN = 0;
+  drain() { const f = this.fresh; this.fresh = []; return f; }
+
+  private push(e: any, rec = this.rec) {
     e.n = ++this.seq;
     this.events.push(e as Ev);
+    if (!this.sidechain) this.fresh.push({ eid: rec === this.rec ? `${rec}#${this.recN++}` : `${rec}#cmd`, ev: e });
   }
 
   private ingest(line: string) {
     let d: any;
     try { d = JSON.parse(line); } catch { return; }
     const t: string = d.timestamp ?? '';
+    this.rec = d.uuid ?? `${t}:${this.path.slice(-12)}`; this.recN = 0;
     const m = this.meta;
     switch (d.type) {
       case 'ai-title': if (d.aiTitle) m.title = redact(String(d.aiTitle)); return;
@@ -265,7 +274,7 @@ export class Transcript {
     const text = raw.replace(/<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>/g, '$1').trim();
     if (!text) return;
     const cmd = text.match(/<command-name>([^<]+)<\/command-name>/);
-    if (cmd) { this.flushCmd(); this.cmd = { t, text: cmd[1] }; return; }
+    if (cmd) { this.flushCmd(); this.cmd = { t, text: cmd[1], rec: this.rec + ':' }; return; }
     const out = text.match(/^<local-command-(?:stdout|stderr)>([\s\S]*?)<\/local-command-(?:stdout|stderr)>/);
     if (out) { this.flushCmd(out[1]); return; }
     this.flushCmd();
@@ -282,7 +291,7 @@ export class Transcript {
     const c = this.cmd; this.cmd = null;
     const said = (out ?? '').replace(/\x1b\[[0-9;:?]*[A-Za-z]/g, '').trim();
     if (!c || /^Kept model as /.test(said)) return; // opened and closed the model menu: nothing happened
-    this.push({ t: c.t, kind: 'command', text: c.text, ...(said ? { out: redact(clip(said, 4000)) } : {}) });
+    this.push({ t: c.t, kind: 'command', text: c.text, ...(said ? { out: redact(clip(said, 4000)) } : {}) }, c.rec);
   }
 
   before(n: number, limit = 400): Ev[] {

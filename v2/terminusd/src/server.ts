@@ -3,6 +3,8 @@
 // :7840/terminus (doctrine §9c).
 
 import { execFile } from 'node:child_process';
+import * as archive from './archive.ts';
+import { backfill, canResume, chatKeyOf, checkWaking, follow, offlineChats, offlineRow, waking } from './chats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -104,7 +106,7 @@ function lockNote(s: ClaudeSession): string {
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { restartSession, readModels, sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
+import { wake, restartSession, readModels, sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -126,6 +128,7 @@ const HOST = (process.env.TERMINUS_HOST_NAME ?? hostname()).split('.')[0];
 
 let sessions: ClaudeSession[] = [];
 let installed: string | undefined;
+let claudeUpdate: { running: boolean; at?: number; ok?: boolean; text?: string } = { running: false };
 let otherPanes: Pane[] = [];
 let scannedAt = '';
 let lastSig = '';
@@ -176,6 +179,11 @@ function scan() {
       // An agent pinged her on purpose (PushNotification): pass it to the apps for a notification.
       while (t?.pings.length) { const p = t.pings.shift()!; broadcast('ping', { sid: s.id, agent: s.agent, text: p.text }); }
     }
+    follow(sessions, (s) => transcripts.get(s.id), (s) => {
+      const m = transcripts.get(s.id)?.meta;
+      return { title: m?.title, lastText: m?.lastText, lastAt: m?.lastAt, model: m?.model, branch: m?.branch, prs: m?.prs ?? [], repo: base(repoChoice(s).dir), effort: readStatus(s.id)?.effort, modelId: readStatus(s.id)?.modelId };
+    });
+    checkWaking(RESTART_MS);
     for (const id of transcripts.keys()) if (!sessions.some((s) => s.id === id)) transcripts.delete(id);
     forget(new Set(sessions.map((s) => s.id)));
     scannedAt = new Date().toISOString();
@@ -186,6 +194,19 @@ function scan() {
     console.error('scan failed', e);
   }
 }
+
+/** A session's transcript, read up to now and copied into its chat's archive. */
+function synced(s: ClaudeSession): Transcript | undefined {
+  const t = transcriptFor(s);
+  if (t) archive.store(chatKeyOf(s), s.id, t.drain());
+  return t;
+}
+function offlineLists() {
+  const all = offlineChats();
+  return { open: all.filter((c) => !c.closed), closed: all.filter((c) => c.closed) };
+}
+/** An offline chat as a session, so focus and the repo panel work on it. */
+const asSession = (c: archive.Chat): ClaudeSession => ({ id: c.sid!, pid: 0, tmuxSession: c.tmux ?? undefined, cwd: c.cwd, status: 'offline', agent: c.agent, agentKey: c.agent_key, group: c.grp, waiting: false });
 
 function state(s: ClaudeSession, t?: Transcript): string {
   if (s.restarting) return 'idle';
@@ -198,7 +219,7 @@ function summary(s: ClaudeSession) {
   const t = transcripts.get(s.id);
   const m = t?.meta;
   return {
-    id: s.id, agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
+    id: s.id, chat: chatKeyOf(s), agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
     tmux: s.tmuxSession, pane: s.paneId, pid: s.pid, version: s.version, startedAt: s.startedAt,
     state: state(s, t), status: s.status, restarting: s.restarting,
     update: installed && s.version && installed !== s.version ? installed : undefined,
@@ -266,6 +287,8 @@ function handle(req: IncomingMessage, res: ServerResponse) {
         if (s.waiting && s.paneId) { try { x.prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
         return x;
       }),
+      ...(({ open, closed }) => ({ offline: open, closed }))(offlineLists()),
+      claude: { installed, ...claudeUpdate },
       panes: otherPanes.map((p) => ({ session: p.session, window: p.window, windowName: p.windowName, command: p.command, path: p.path, attached: p.attached })),
     });
   }
@@ -273,11 +296,23 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   const m = path.match(/^\/api\/session\/([0-9a-f-]{36})$/);
   if (m) {
     const s = sessions.find((x) => x.id === m[1]);
-    if (!s) return json(res, { error: 'no such session' }, 404);
-    const t = transcriptFor(s);
+    // The chat outlives its sessions: an ended session's id still opens its chat.
+    const key = s ? chatKeyOf(s) : archive.chatOfSession(m[1]);
+    if (!key) return json(res, { error: 'no such session' }, 404);
     const since = Number(url.searchParams.get('since') ?? 0) || 0;
     const before = Number(url.searchParams.get('before') ?? 0) || 0;
-    if (before) return json(res, { events: t ? t.before(before) : [], first: t?.events[0]?.n ?? 0 });
+    if (before) return json(res, { events: archive.before(key, before), first: archive.span(key).first });
+    const t = s ? synced(s) : undefined;
+    const { first, last } = archive.span(key);
+    const scroll = { first, seq: last, events: since > 0 ? archive.since(key, since) : archive.latest(key) };
+    if (!s) {
+      const now = sessions.find((x) => chatKeyOf(x) === key);
+      if (now) return json(res, { moved: now.id }); // restarted or /clear: same chat, new session id
+      const c = archive.getChat(key)!;
+      const choice = repoChoice(asSession(c));
+      const info = choice.dir ? repoInfo(choice.dir) : null;
+      return json(res, { session: offlineRow(c), ...scroll, repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null, providers: providerStatus, meta: null, subagents: [], activity: [] });
+    }
     let prompt: string[] | undefined;
     if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
     const choice = repoChoice(s);
@@ -292,9 +327,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       ask: s.waiting ? t?.meta.pending ?? null : null,
       repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
-      first: t?.events[0]?.n ?? 0,
-      events: t ? t.since(since) : [],
-      seq: t?.seq ?? 0,
+      ...scroll,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs, queue: (t.meta.queue ?? []).filter((q) => q.mine), tasks: [...(facts.get(s.id)?.tasks?.values() ?? [])] } : null,
       subagents: subagentsOf(s.transcript, true).slice(0, 40),
       activity: eventsOf(s.id).slice(-30),
@@ -344,7 +377,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     const s = sessions.find((x) => x.id === url.searchParams.get('sid'));
     const p = url.searchParams.get('path') ?? '';
     const t = s ? transcripts.get(s.id) : undefined;
-    if (!t?.meta.sent?.includes(p) || /(^|\/)(\.env|\.ssh|id_[a-z0-9]+|[^/]*\.(pem|key))(\/|$)/i.test(p)) return send(res, 404, 'not found', 'text/plain');
+    if (!(t?.meta.sent?.includes(p) || archive.wasSent(url.searchParams.get('sid') ?? '', p)) || /(^|\/)(\.env|\.ssh|id_[a-z0-9]+|[^/]*\.(pem|key))(\/|$)/i.test(p)) return send(res, 404, 'not found', 'text/plain');
     try {
       const st = statSync(p);
       if (!st.isFile() || st.size > 25 << 20) return send(res, 404, 'not found', 'text/plain');
@@ -616,10 +649,48 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       let after = null; try { after = chrome(pane); if (after) after.input.text = redact(after.input.text); } catch { /* gone */ }
       return json(res, { ok: true, ...out, chrome: after, ms: Date.now() - t0 });
     }
+    if (path === '/api/chat') {
+      // Start an offline chat again, or hide it from / bring it back to the sidebar. Its history is never deleted.
+      const key = archive.chatOfSession(String(body.sid ?? ''));
+      const c = key ? archive.getChat(key) : undefined;
+      if (!key || !c) return json(res, { error: 'no such chat' }, 404);
+      if (body.op === 'close' || body.op === 'open') {
+        if (c.live) return json(res, { error: `${c.agent} is running. End the session first.` }, 409);
+        archive.setChat(key, { closed: body.op === 'close' ? 1 : 0 });
+        log(`chat ${key} ${body.op}`); broadcast('state', { at: scannedAt });
+        return json(res, { ok: true });
+      }
+      if (body.op !== 'resume' && body.op !== 'fresh') return json(res, { error: 'bad op' }, 400);
+      if (c.live) return json(res, { error: `${c.agent} is already running.`, code: 'live' }, 409);
+      const w0 = waking.get(key);
+      if (w0 && !w0.error) return json(res, { error: `${c.agent} is already starting.`, code: 'waking' }, 409);
+      if (!c.tmux) return json(res, { error: "This chat didn't run in tmux, so it can't be started from here." }, 409);
+      if (body.op === 'resume' && !canResume(c.sid)) return json(res, { error: "Claude Code no longer has that conversation, so it can't pick it up. Start fresh instead; the chat stays here." }, 409);
+      const st = readStatus(c.sid!);
+      wake(c.tmux, c.cwd.replace(/^~/, homedir()), body.op === 'resume' ? { resume: c.sid!, model: st?.modelId, effort: st?.effort } : {});
+      waking.set(key, { at: Date.now(), fresh: body.op === 'fresh' });
+      if (c.closed) archive.setChat(key, { closed: 0 });
+      log(`start ${c.agent} (${c.tmux}) ${body.op}`); broadcast('state', { at: scannedAt });
+      return json(res, { ok: true });
+    }
+    if (path === '/api/claude/update') {
+      if (claudeUpdate.running) return json(res, { error: 'Already updating.' }, 409);
+      const from = installed; claudeUpdate = { running: true };
+      log('claude update');
+      execFile(join(homedir(), '.local', 'bin', 'claude'), ['update'], { timeout: RESTART_MS, cwd: homedir() }, (err, out, errOut) => {
+        installed = installedVersion();
+        const said = `${out}\n${errOut}`.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().split('\n').pop() ?? '';
+        claudeUpdate = { running: false, at: Date.now(), ok: !err, text: err ? `Update failed: ${redact(said).slice(0, 200)}` : from === installed ? `${installed} is the newest version.` : `Updated ${from} → ${installed}. Running agents switch when they restart.` };
+        console.log(`${new Date().toISOString()} claude update: ${claudeUpdate.text}`);
+        broadcast('state', { at: scannedAt });
+      });
+      return json(res, { ok: true });
+    }
     const pin = path.match(/^\/api\/session\/([0-9a-f-]{36})\/repo$/);
     if (pin || path === '/api/focus') {
       // Terminus sends a session id; terminus-pad (inside the agent's pane) sends its tmux pane.
-      const s = pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
+      const off = pin && !sessions.some((x) => x.id === pin[1]) ? archive.chatOfSession(pin[1]) : undefined;
+      const s = off && archive.getChat(off) ? asSession(archive.getChat(off)!) : pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
       if (!s) return json(res, { error: 'no such session (is this a Terminus-visible tmux chat?)' }, 404);
       let dir: string | null = null;
       if (body.dir) dir = projectDirOf(String(body.dir));
@@ -702,6 +773,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
 }
 
+try { const r = backfill(listClaude(listPanes())); if (r.convs) console.log(`archive: took in ${r.convs} conversations in ${r.ms} ms`); } catch (e) { console.error('backfill failed', e); }
 scan();
 setInterval(scan, 2000);
 refreshProviderStatus();

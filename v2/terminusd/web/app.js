@@ -23,7 +23,7 @@ const initial = (name) => esc(String(name || '?').replace(/^[^A-Za-z0-9]+/, '').
 const hasFace = (k) => !!k && !!host?.portraits?.includes(k);
 const face = (k) => `<img src="${BASE}portrait/${esc(k)}.jpg" alt="" loading="lazy" decoding="async">`;
 const avatar = (s) => `<span class="avatar${hasFace(s.agentKey) ? ' photo' : ''}" style="background:${color(s.agentKey)}">${hasFace(s.agentKey) ? face(s.agentKey) : initial(s.agent)}<span class="dot ${s.state}"></span></span>`;
-const STATE_LABEL = { working: 'Working', waiting: 'Needs you', idle: 'Idle' };
+const STATE_LABEL = { working: 'Working', waiting: 'Needs you', idle: 'Idle', offline: 'Offline' };
 
 function ago(iso) {
   if (!iso) return '';
@@ -193,6 +193,10 @@ async function api(path, body) {
   return d;
 }
 
+// Every chat on the host: running, offline (its session ended; still readable), and closed (hidden from the sidebar).
+const openChats = () => [...(host?.sessions ?? []), ...(host?.offline ?? [])];
+const everyChat = () => [...openChats(), ...(host?.closed ?? [])];
+
 let hostBusy = false;
 async function loadHost() {
   if (hostBusy) return; // a slow link mustn't stack polls
@@ -203,7 +207,7 @@ async function loadHost() {
     if (t0 < (Act.lastWrite || 0) && host) { hostBusy = false; lastHostPoll = 0; return; } // stale picture; ask again
     host = h;
     setOnline(true);
-    if (!loadHost.swept) { loadHost.swept = true; Drafts.sweep(new Set(host.sessions.map((s) => s.id))); }
+    if (!loadHost.swept) { loadHost.swept = true; Drafts.sweep(new Set(everyChat().map((s) => s.id))); }
     providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
     renderNav();
@@ -214,47 +218,83 @@ async function loadHost() {
 
 let convoBusy = false;
 async function loadConvo() {
-  if (!current || convoBusy || convo?.ended) return;
+  if (!current || convoBusy) return;
   const c = convo;
   convoBusy = true;
   try {
     const t0 = performance.now();
     const d = await api(`api/session/${c.id}?since=${c.seq}`);
     if (convo !== c) return;
+    if (d.moved) { adoptSession(c, d.moved); return; }
     // A read that left before an action landed shows the world before it: keep its new messages, but
     // not its picture of the mode, prompt or state, or controls would flick back to the old value.
     const stale = t0 < (Act.lastWrite || 0);
     if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; c.ask = d.ask || null; }
     c.meta = d.meta; c.repo = d.repo || null; providers = d.providers || providers;
-    if (d.status) c.status = d.status;
+    if (d.status) c.status = d.status; else if (d.session.state === 'offline') c.status = null;
     setOnline(true);
     const fresh = d.events.filter((e) => e.n > c.seq);
     if (!c.loaded) { c.oldest = fresh.length ? fresh[0].n : d.seq + 1; c.first = d.first; }
     appendEvents(fresh, !c.loaded);
     c.subagents = d.subagents || []; c.activity = d.activity || [];
     markAgentTools(c);
-    c.seq = Math.max(c.seq, d.seq);
-    c.loaded = true; c.misses = 0;
+    c.seq = fresh.length ? fresh[fresh.length - 1].n : Math.max(c.seq, d.events.length ? 0 : d.seq);
+    c.first = d.first;
+    const opening = !c.loaded;
+    c.loaded = true;
+    const low = opening || atBottom();
+    paintBars(); if (opening) fillUp();
+    if (low) toBottom(); // the bar's buttons add height
     renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus(); refreshWork();
   } catch (e) {
     if (!e.status) setOnline(false);
-    // /clear (or /resume) gives the same Claude Code a new session id: follow it in the same pane.
-    const pane = c.session?.pane;
-    const next = e.status === 404 && pane && host?.sessions.find((x) => x.pane === pane && x.id !== c.id);
-    if (next && convo === c) {
-      const text = $('msg')?.value; if (text) Drafts.set(next.id, text);
-      Drafts.set(c.id, '');
-      location.hash = 's=' + next.id;
-      return;
-    }
-    // The host list can lag a moment behind a restart or /clear: look again before calling it over.
-    if (e.status === 404 && convo === c && (c.misses = (c.misses || 0) + 1) < 4) { loadHost(); return; }
-    if (e.status === 404 && convo === c) {
-      c.ended = true;
-      $('chat').insertAdjacentHTML('beforeend', '<div class="divider">This session has ended.</div>');
-      $('composer')?.remove(); $('hint') && ($('hint').textContent = '');
-    }
+    if (e.status === 404 && convo === c && !c.loaded && (c.misses = (c.misses || 0) + 1) > 5) $('chat').innerHTML = '<p class="empty">This chat isn\'t on the host.</p>';
   } finally { convoBusy = false; }
+}
+/** The agent restarted or cleared: same chat, new Claude Code session. Carry on in place, nothing on screen goes away. */
+function adoptSession(c, id) {
+  const text = $('msg')?.value ?? '';
+  Drafts.set(c.id, ''); Drafts.set(id, text); drafts[id] = text;
+  for (const b of document.querySelectorAll('#chat .rewind-btn')) b.remove(); // those messages belong to the old one
+  c.id = id; current = id; c.status = null; c.chrome = null; c.prompt = null; c.ask = null;
+  window.history.replaceState(null, '', '#s=' + id);
+  loadHost(); setTimeout(loadConvo, 0);
+}
+
+/** Start an offline chat's agent again: pick the conversation up, or a new one in the same chat. */
+async function wakeChat(op, el) {
+  const c = convo; if (!c) return;
+  try { await act(`${c.id}:wake`, () => api('api/chat', { sid: c.id, op }), { label: `Starting ${c.session?.agent}`, el }); }
+  catch (e) { flash(`Not started: ${e.message}`); }
+  loadConvo(); loadHost();
+}
+async function closeChat(sid, op) {
+  try { await api('api/chat', { sid, op }); if (op === 'close' && current === sid) location.hash = ''; } catch (e) { alert(`Not ${op === 'close' ? 'closed' : 'opened'}: ${e.message}`); }
+  loadHost();
+}
+
+/** The bar across the chat where a session ended, started or restarted. */
+function sessionBar(e) {
+  const d = document.createElement('div');
+  d.className = 'session-bar'; d.dataset.what = e.what;
+  const ver = e.from ? ` · Claude Code ${esc(e.from)} → ${esc(e.version)}` : '';
+  const label = { ended: 'Session ended', started: 'New conversation', resumed: 'Picked up again', restarted: e.fresh ? 'Restarted with a new conversation' : 'Restarted' }[e.what] || e.what;
+  d.innerHTML = `<span class="bar-t"><b>${label}</b> · ${esc(new Date(e.t).toLocaleDateString([], { month: 'short', day: 'numeric' }))}, ${esc(clock(e.t))}${ver}</span>${e.what === 'ended' ? '<span class="bar-acts" hidden></span>' : ''}`;
+  return d;
+}
+/** Only the bar at the very end of an offline chat offers Resume and Start fresh. */
+function paintBars() {
+  const chat = $('chat'), s = convo?.session; if (!chat || !s) return;
+  const bars = chat.querySelectorAll('.session-bar[data-what="ended"]'), last = bars[bars.length - 1];
+  for (const b of bars) {
+    const box = b.querySelector('.bar-acts');
+    const on = b === last && s.state === 'offline';
+    box.hidden = !on;
+    if (!on) continue;
+    const busy = s.waking || Act.busy(convo.id + ':wake');
+    if (setHTML(box, busy ? '<span class="spinner"></span> Starting…' : `${s.canResume ? '<button class="btn sm" data-wake="resume" title="Carry on this conversation">Resume</button>' : ''}<button class="btn sm ${s.canResume ? 'ghost' : ''}" data-wake="fresh" title="A new conversation in this same chat">Start fresh</button>`))
+      for (const x of box.querySelectorAll('[data-wake]')) x.onclick = () => wakeChat(x.dataset.wake, x);
+  }
 }
 
 // ── Nav and home ──────────────────────────────────────────────────────────────
@@ -283,11 +323,13 @@ function activityAt(s) {
   return s.lastAt ? Date.parse(s.lastAt) : 0;
 }
 function navOrder() {
-  const P = pins(), list = (host?.sessions ?? []).slice();
+  const P = pins(), list = openChats();
   const pinned = P.map((k) => list.find((s) => pinKey(s) === k)).filter(Boolean);
-  const rest = list.filter((s) => !pinned.includes(s)).sort((a, b) =>
+  const loose = list.filter((s) => !pinned.includes(s));
+  const off = loose.filter((s) => s.state === 'offline').sort((a, b) => Date.parse(b.endedAt || b.lastAt || 0) - Date.parse(a.endedAt || a.lastAt || 0));
+  const rest = loose.filter((s) => s.state !== 'offline').sort((a, b) =>
     (a.state === 'waiting' ? 0 : 1) - (b.state === 'waiting' ? 0 : 1) || activityAt(b) - activityAt(a));
-  return { pinned, rest };
+  return { pinned, rest, off };
 }
 
 function renderNav(force) {
@@ -303,17 +345,19 @@ function renderNav(force) {
     nav.addEventListener('pointerenter', () => { navHeld = true; });
     nav.addEventListener('pointerleave', () => { navHeld = false; renderNav(); });
   }
-  const { pinned, rest } = navOrder();
+  const { pinned, rest, off } = navOrder();
   // Labels and rows in order; each row element is reused by key so it can glide.
   const want = [];
   if (pinned.length) want.push({ label: 'Pinned' });
   for (const s of pinned) want.push({ s, pin: true });
   want.push({ label: rest.some((s) => s.state !== 'idle') ? 'Live' : 'Agents' });
   for (const s of rest) want.push({ s });
+  if (off.length) want.push({ label: 'Offline' });
+  for (const s of off) want.push({ s });
   const old = new Map([...nav.querySelectorAll('[data-k]')].map((el) => [el.dataset.k, el]));
   const first = new Map([...old].map(([k, el]) => [k, el.getBoundingClientRect().top]));
   const els = want.map((w) => {
-    const k = w.label ? 'label:' + w.label : 'row:' + w.s.id;
+    const k = w.label ? 'label:' + w.label : 'row:' + pinKey(w.s);
     let el = old.get(k);
     if (!el) { el = document.createElement(w.label ? 'div' : 'a'); el.dataset.k = k; }
     if (w.label) { el.className = 'nav-label'; el.textContent = w.label; }
@@ -338,21 +382,31 @@ function renderNav(force) {
   if (!pe) { pe = document.createElement('details'); pe.className = 'nav-panes'; pe.dataset.k = 'panes'; }
   setHTML(pe, panes.length ? `<summary class="nav-label">Other panes · ${panes.length}</summary>` + panes.map((p) => `<div class="nav-pane"><span>${esc(p.session)}</span><b>${esc(p.windowName)} · ${esc(p.command)}</b></div>`).join('') : '');
   nav.appendChild(pe);
+  // Chats she closed: out of the way, never gone.
+  let ce = nav.querySelector('.nav-closed');
+  if (!ce) { ce = document.createElement('details'); ce.className = 'nav-panes nav-closed'; ce.dataset.k = 'closed'; }
+  if (setHTML(ce, host.closed?.length ? `<summary class="nav-label">Closed chats · ${host.closed.length}</summary>` + host.closed.map((s) => `<div class="nav-pane"><a href="#s=${s.id}">${esc(s.agent)}</a><button class="linkish" data-reopen="${s.id}">Reopen</button></div>`).join('') : ''))
+    for (const b of ce.querySelectorAll('[data-reopen]')) b.onclick = () => closeChat(b.dataset.reopen, 'open');
+  nav.appendChild(ce);
 }
 function navRow(el, s, pinned) {
   el.className = `nav-item nav-live ${s.state}${s.id === current ? ' active' : ''}${pinned ? ' pinned' : ''}`;
   el.href = '#s=' + s.id;
   const extra = s.tmux && !s.tmux.toLowerCase().startsWith(s.agentKey) ? ` <span class="nav-tmux">· ${esc(s.tmux)}</span>` : '';
   const out = (s.subagents ?? []).filter((x) => x.running).length;
-  const sub = s.state === 'waiting' ? `<span class="nav-q">Needs you${s.prompt ? ': ' + esc(parsePrompt(s.prompt).question.slice(0, 80)) : ''}</span>`
+  const sub = s.state === 'offline' ? (s.waking ? 'Starting…' : `Offline${s.lastText ? ' · ' + esc(s.lastText.replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 90)) : ''}`)
+    : s.state === 'waiting' ? `<span class="nav-q">Needs you${s.prompt ? ': ' + esc(parsePrompt(s.prompt).question.slice(0, 80)) : ''}</span>`
     : s.state === 'working' ? `⟳ ${esc(s.nowDoing || 'Working…')}`
     : esc((s.lastText || s.title || s.cwd).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 100));
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
   const proj = s.repo ? ` <span class="nav-proj${s.focusLocked ? ' locked' : ''}" title="Focus: ${esc(s.repo)}${s.focusLocked ? ' (locked)' : ' (auto)'}">${s.focusLocked ? LOCK_SVG : ''}${esc(s.repo)}</span>` : '';
   const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}${proj}</span><span class="sub">${sub}</span></span>
     <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
-    <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button></span>`;
-  if (setHTML(el, html)) el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(host.sessions.find((x) => x.id === s.id) || s); };
+    <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button>${s.state === 'offline' && !pinned ? '<button class="nav-close" title="Close this chat (its history is kept)" aria-label="Close chat">✕</button>' : ''}</span>`;
+  if (setHTML(el, html)) {
+    el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(s); };
+    const x = el.querySelector('.nav-close'); if (x) x.onclick = (e) => { e.preventDefault(); e.stopPropagation(); closeChat(s.id, 'close'); };
+  }
 }
 
 function renderHome() {
@@ -369,6 +423,7 @@ function renderHome() {
     <div class="seg">${['table', 'cards'].map((v) => `<button data-view="${v}" class="${mapView === v ? 'on' : ''}">${v === 'table' ? 'Table' : 'Cards'}</button>`).join('')}</div></div>`;
   if (mapView === 'table') h += tableHTML();
   else for (const [name, list] of groups()) h += `<h2>${esc(name)}</h2><div class="cards">` + list.map(card).join('') + '</div>';
+  if (host.offline?.length) h += `<h2>Offline</h2><div class="panes">` + host.offline.map((s) => `<a class="pane" href="#s=${s.id}">${avatar(s)} <b>${esc(s.agent)}</b><br><span class="ts">since ${esc(ago(s.endedAt))}</span></a>`).join('') + '</div>';
   if (host.panes.length) h += `<h2>Other tmux panes</h2><div class="panes">` + host.panes.map((p) => `<div class="pane"><b>${esc(p.session)}</b> · ${esc(p.windowName)}<br><span class="chip">${esc(p.command)}</span> <span class="ts">${esc(p.path)}</span></div>`).join('') + '</div>';
   const keep = $('center').scrollTop;
   $('center').innerHTML = h + '</div>';
@@ -464,7 +519,7 @@ function card(s) {
 
 // ── Conversation ──────────────────────────────────────────────────────────────
 function buildConvoShell() {
-  const s = host?.sessions.find((x) => x.id === current);
+  const s = everyChat().find((x) => x.id === current);
   if (s) { convo.session = s; renderTop(); }
   $('center').innerHTML = `
     <div class="convo">
@@ -489,6 +544,7 @@ async function submit(clear) {
   const typed = ta.value;
   const text = att ? (typed.trim() ? typed.replace(/\s+$/, '') + '\n\n' + att : att) : typed;
   if (!text.trim() || !convo) return;
+  if (convo.session?.state === 'offline') { flash(`${convo.session.agent} is offline. Your message is kept here; resume the chat to send it.`); nudge($('send')); return; }
   // These two have a version here that avoids a trap: Claude Code's /restart refuses while Remote Control
   // is on, and Enter in its /model menu saves the default for every new session.
   const own = { '/restart': openRestartMenu, '/model': openModelMenu }[text.trim()];
@@ -663,7 +719,7 @@ async function rewindTo(e, btn) {
 function sentNode(e) {
   const d = document.createElement('div');
   d.className = 'msg-sent';
-  const sid = convo?.id;
+  const sid = e.sid || convo?.id;
   const href = (f) => `${BASE}api/sent?sid=${encodeURIComponent(sid)}&path=${encodeURIComponent(f)}`;
   d.innerHTML = `<div class="sent-head">📎 Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
     <div class="msg-files">${e.files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
@@ -687,13 +743,14 @@ function eventNode(e) {
     const rw = document.createElement('button');
     rw.className = 'rewind-btn'; rw.title = 'Rewind to before this message'; rw.textContent = '↶';
     rw.onclick = (ev) => { ev.stopPropagation(); rewindTo(e, rw); };
-    d.appendChild(rw);
+    if (!e.sid || e.sid === convo?.id) d.appendChild(rw); // Claude Code can only rewind the conversation it has open
     if (files.length) d.insertAdjacentHTML('beforeend', `<div class="msg-files">${files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener"><img src="${BASE}api/upload?path=${encodeURIComponent(f)}" alt="" loading="lazy"></a>`
       : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);
   }
   else if (e.kind === 'assistant') { d.className = 'msg-assistant'; d.innerHTML = md(e.text); }
   else if (e.kind === 'command') { d.className = 'marker' + (e.out ? ' has-out' : ''); d.innerHTML = `<b>${esc('/' + e.text.replace(/^\//, ''))}</b>${e.out ? `<div class="cmd-out">${esc(e.out.replace(/`([^`\n]+)`/g, '$1'))}</div>` : ''}`; }
+  else if (e.kind === 'session') return sessionBar(e);
   else if (e.kind === 'compact') { d.className = 'divider'; d.textContent = e.text; }
   else return null;
   return d;
@@ -809,7 +866,7 @@ function buildNodes(events, state) {
     if (n) {
       frag.appendChild(n);
       if (e.kind === 'assistant' && state.toolsEl) (state.since ||= []).push(n);
-      else if (state.toolsEl && (e.kind === 'user' || e.kind === 'compact' || e.kind === 'command')) { state.toolsEl = null; state.since = []; }
+      else if (state.toolsEl && (e.kind === 'user' || e.kind === 'compact' || e.kind === 'command' || e.kind === 'session')) { state.toolsEl = null; state.since = []; }
       else if (state.toolsEl) (state.since ||= []).push(n);
     }
     if (e.kind === 'user' && state === convo && convo.pending.length) checkLanded(convo.pending.shift(), e.text);
@@ -831,6 +888,17 @@ function appendEvents(events, first) {
   if (stick) toBottom(false); else if (!first) $('jump').hidden = false;
 }
 
+/** A page can fold down to a few lines (one long turn), too short to scroll: keep loading until it fills the view. */
+function fillUp() {
+  const sc = $('scroll'), c = convo; if (!sc || !c?.loaded) return;
+  const more = c.oldest > (c.first || 1);
+  let top = $('chat').querySelector(':scope > .chat-top');
+  if (!top) { top = document.createElement('div'); top.className = 'chat-top'; }
+  top.textContent = more ? 'Loading earlier messages…' : 'The beginning of this chat';
+  $('chat').prepend(top);
+  if (more && sc.scrollTop < 80 && sc.scrollHeight < sc.clientHeight * 2) loadEarlier();
+}
+
 let loadingEarlier = false;
 async function loadEarlier() {
   const c = convo;
@@ -842,16 +910,19 @@ async function loadEarlier() {
     const chat = $('chat'), sc = $('scroll');
     const h0 = sc.scrollHeight;
     const frag = buildNodes(d.events, { lastDay: '', toolsEl: null, since: [], root: chat });
+    chat.querySelector(':scope > .chat-top')?.remove();
     chat.insertBefore(frag, chat.firstChild);
     refreshWork();
     sc.scrollTop += sc.scrollHeight - h0;
     c.oldest = d.events[0].n;
+    paintBars();
+    setTimeout(fillUp, 0);
   } catch { /* try again on next scroll */ }
   finally { loadingEarlier = false; }
 }
 
 function renderTop() {
-  const s = convo?.session || host?.sessions.find((x) => x.id === current);
+  const s = convo?.session || everyChat().find((x) => x.id === current);
   if (!s) return;
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
@@ -863,7 +934,37 @@ function renderTop() {
     else { showInspector = !showInspector; $('shell').classList.toggle('no-inspector', !showInspector); }
   };
   renderSendState();
-  const ta = $('msg'); if (ta) ta.placeholder = `Message ${s.agent}…`;
+  const ta = $('msg'); if (ta) ta.placeholder = s.state === 'offline' ? `${s.agent} is offline` : `Message ${s.agent}…`;
+}
+
+/** Claude Code on this host: installed version, update check, and which agents still run an older one. */
+function claudeHTML() {
+  const cl = host?.claude ?? {}, old = (host?.sessions ?? []).filter((s) => s.update || s.restarting);
+  const ready = old.filter((s) => s.state === 'idle' && !s.restarting && !s.bg?.length && !s.subagents?.some((x) => x.running));
+  return `<h3>Claude Code</h3><dl class="kv"><dt>Installed</dt><dd>${esc(cl.installed || '?')}</dd></dl>
+    ${cl.text ? `<div class="ts">${esc(cl.text)}</div>` : ''}
+    <div class="insp-acts"><button class="btn sm ghost" data-cl="check" ${cl.running ? 'disabled' : ''}>${cl.running ? '<span class="spinner"></span> Updating…' : 'Check for an update'}</button></div>
+    ${old.length ? `<h3 style="margin-top:14px">On an older version <span>${old.length}</span></h3>${old.map((s) => `<div class="old-row"><a href="#s=${s.id}">${esc(s.agent)}</a><span class="ts">${s.restarting ? (s.restarting.step === 'failed' ? 'did not come back' : 'restarting…') : esc(s.version) + (s.state === 'idle' ? '' : ` · ${STATE_LABEL[s.state].toLowerCase()}`)}</span></div>`).join('')}
+    ${ready.length ? `<div class="insp-acts"><button class="btn sm ghost${Act.cls('claude:all')}" data-cl="all" ${Act.busy('claude:all') ? 'disabled' : ''}>Restart the ${ready.length} idle one${ready.length > 1 ? 's' : ''}…</button></div>` : ''}` : host ? '<div class="ts" style="margin-top:6px">Every running agent is on it.</div>' : ''}`;
+}
+function bindClaude(el) {
+  const chk = el.querySelector('[data-cl="check"]');
+  if (chk) chk.onclick = async () => { try { await act('claude:update', () => api('api/claude/update', {}), { label: 'Updating Claude Code', el: chk }); } catch (e) { alert(e.message); } loadHost(); };
+  const all = el.querySelector('[data-cl="all"]');
+  if (all) all.onclick = async () => {
+    const list = host.sessions.filter((s) => s.update && s.state === 'idle' && !s.restarting && !s.bg?.length && !s.subagents?.some((x) => x.running));
+    if (!list.length || !confirm(`Restart ${list.map((s) => s.agent).join(', ')} on Claude Code ${host.claude?.installed}?\n\nEach keeps its conversation, model and effort. One at a time.`)) return;
+    const bad = [];
+    await act('claude:all', async () => {
+      for (const s of list) {
+        try { await api(`api/session/${s.id}/restart`, {}); } catch (e) { bad.push(`${s.agent}: ${e.message}`); continue; }
+        // Wait for this one before the next, so a bad update stops at one agent.
+        const back = await until(() => { const now = host?.sessions.find((x) => x.chat === s.chat); return now && !now.restarting && now.pid !== s.pid; }, 6 * 60e3);
+        if (!back) { bad.push(`${s.agent} didn't come back, so I stopped there.`); break; }
+      }
+    }, { label: 'Restarting agents', el: all });
+    if (bad.length) alert(bad.join('\n'));
+  };
 }
 
 function renderInspector() {
@@ -875,8 +976,10 @@ function renderInspector() {
     const working = host?.sessions.filter((s) => s.state === 'working').length ?? 0;
     const waiting = host?.sessions.filter((s) => s.state === 'waiting').length ?? 0;
     el.innerHTML = `<div class="insp-sec"><h3>Host</h3><dl class="kv"><dt>Machine</dt><dd>${esc(host?.host ?? '')}</dd><dt>Agents</dt><dd>${n} (${working} working, ${waiting} waiting)</dd><dt>Panes</dt><dd>${host?.panes.length ?? 0} other tmux panes</dd><dt>Updated</dt><dd>${esc(clock(host?.scannedAt))}</dd></dl></div>
+      <div class="insp-sec" id="claude-sec">${claudeHTML()}</div>
       <div class="insp-sec"><h3>Services status</h3>${Object.entries(providers).map(([id, st]) => `<div class="svc-row"><span class="light ${LIGHT[st.indicator] || 'unk'}"></span>${esc(PNAMES[id] || id)} <span class="ts">${esc(st.description)}</span></div>`).join('') || '<div class="empty">Checking…</div>'}</div>
       <div class="insp-sec"><h3>Still to come in P1</h3><div class="soon">The Mac app and menu-bar companion, Places (every tailnet page) and the projects list. Then P2: a shared plan and checklist you and the agent both edit.</div></div>`;
+    bindClaude(el);
     return;
   }
   const s = convo?.session; const m = convo?.meta;
@@ -903,10 +1006,11 @@ function renderInspector() {
     <div class="insp-sec"><h3>Session</h3><dl class="kv">
       <dt>Folder</dt><dd>${esc(s.cwd)}</dd><dt>Branch</dt><dd>${esc(s.branch || '—')}</dd>
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
-      <dt>Claude</dt><dd>${esc(s.version || '')}${s.update ? ` <span class="muted">(${esc(s.update)} installed)</span>` : ''}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
+      <dt>Claude</dt><dd>${esc(s.version || '')}${s.update ? ` <span class="muted">(${esc(s.update)} installed)</span>` : ''}</dd>${s.state === 'offline' ? `<dt>Ended</dt><dd>${s.endedAt ? esc(new Date(s.endedAt).toLocaleString()) : '—'}</dd>` : `<dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>`}
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}
-    <div class="insp-acts"><button class="btn sm ghost" data-restart="1" data-pop="1">${s.update ? 'Update & restart…' : 'Restart…'}</button><button class="btn sm ghost" data-end="1">End session…</button></div></div>`;
-  if (main.dataset.html !== html && !main.contains(document.activeElement)) { main.innerHTML = html; main.dataset.html = html; bindRepo(main); bindMissions(main); bindInspActs(main);
+    <div class="insp-acts"><button class="btn sm ghost" data-restart="1" data-pop="1">${s.update ? 'Update & restart…' : 'Restart…'}</button><button class="btn sm ghost" data-end="1">End session…</button></div></div>`.replace(/<div class="insp-acts">.*?<\/div>/s, (x) => (s.state !== 'offline' ? x : `<div class="insp-acts">${s.canResume ? '<button class="btn sm ghost" data-wake="resume">Resume</button>' : ''}<button class="btn sm ghost" data-wake="fresh">Start fresh</button><button class="btn sm ghost" data-closechat="1">${s.closed ? 'Reopen in the sidebar' : 'Close chat'}</button></div>`));
+  // Don't redraw under her cursor, except when the session itself went on- or offline.
+  if (main.dataset.html !== html && (!main.contains(document.activeElement) || main.dataset.state !== s.state)) { main.dataset.state = s.state; main.innerHTML = html; main.dataset.html = html; bindRepo(main); bindMissions(main); bindInspActs(main);
     const pd = main.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
 }
 
@@ -941,16 +1045,19 @@ function bindInspActs(el) {
   if (e) e.onclick = () => endSessionFlow(convo?.session, e);
   const r = el.querySelector('[data-restart]');
   if (r) r.onclick = () => openRestartMenu(r);
+  for (const b of el.querySelectorAll('[data-wake]')) b.onclick = () => wakeChat(b.dataset.wake, b);
+  const x = el.querySelector('[data-closechat]');
+  if (x) x.onclick = () => closeChat(convo.id, convo.session?.closed ? 'open' : 'close');
 }
 /** End a session: confirm, /exit, close its tmux session if that was all it held. */
 async function endSessionFlow(s, btn) {
   if (!s) return;
   const working = s.state === 'working';
-  if (!confirm(`End ${s.agent}'s session?\n\nThis sends /exit${working ? ' while it is still working (its current step is cut off)' : ''}. The conversation is kept and can be resumed later.`)) return;
+  if (!confirm(`End ${s.agent}'s session?\n\nThis sends /exit${working ? ' while it is still working (its current step is cut off)' : ''}. The chat stays here, offline, and you can resume it.`)) return;
   try {
     const r = await act(`${s.id}:end`, () => api(`api/session/${s.id}/end`, { force: working }), { label: `Ending ${s.agent}`, el: btn, settleMs: 6000, settle: () => !host?.sessions.some((x) => x.id === s.id) });
     if (r?.absorbed) return;
-    if (current === s.id) location.hash = '';
+    loadConvo(); loadHost();
   } catch (e) { alert(`Not ended: ${e.message}`); }
 }
 
