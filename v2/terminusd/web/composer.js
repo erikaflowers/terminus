@@ -147,19 +147,28 @@ async function openModelMenu(anchor) {
   const draw = (models, efforts) => `<div class="pop-head">Model <span class="dim">this session only</span></div>` +
     (working ? `<div class="pop-note">${esc(c.session?.agent || 'The agent')} is ${c.session?.state === 'waiting' ? 'waiting on a question' : 'working'}. Model and effort change once it's idle.</div>` : '') +
     (models ? models.map((m) => { const cur = sameModel(m, st.model);
+      if (/not supported in this version/i.test(m.desc || '')) return `<button class="pop-item" data-needs-update="1" data-pop="1"><b>${esc(m.name)}</b><span class="pop-desc">Needs a newer Claude Code: update and restart…</span></button>`;
       return `<button class="pop-item ${cur ? 'cur' : ''}" data-model="${esc(m.name)}" ${working ? 'disabled' : ''}><b>${esc(m.name)}</b><span class="pop-desc">${esc(m.desc || '')}</span>${cur ? '<span class="tick">✓</span>' : ''}</button>`; }).join('') : '<div class="pop-note"><span class="spinner"></span> Loading…</div>') +
     `<div class="pop-head">Effort</div><div class="pop-seg">${(efforts || ['low', 'medium', 'high', 'xhigh', 'max']).map((e) => `<button data-effort="${e}" class="${e === st.effort ? 'cur' : ''}" ${working ? 'disabled' : ''}>${e}</button>`).join('')}</div>` +
     `<div class="pop-foot"><button class="btn sm ghost" data-cmd="/fast">${st.fast ? 'Fast mode off' : 'Fast mode on'}</button><button class="btn sm ghost" data-cmd="/model">Full menu…</button></div>`;
   const bind = (pop) => {
     for (const b of pop.querySelectorAll('[data-model]')) b.onclick = () => chooseModel(b.dataset.model, b, pop);
+    for (const b of pop.querySelectorAll('[data-needs-update]')) b.onclick = () => openRestartMenu(anchor);
     for (const b of pop.querySelectorAll('[data-effort]')) b.onclick = () => chooseEffort(b.dataset.effort, b, pop);
     for (const b of pop.querySelectorAll('[data-cmd]')) b.onclick = () => { closePopover(); sendCommand(b.dataset.cmd); };
   };
   let pop = openPopover(anchor, draw(null), bind, 'model');
   try {
-    const d = await api(`api/session/${c.id}/models`);
+    let d = await api(`api/session/${c.id}/models`);
+    // The list differs per Claude Code version. Not read yet (or a day old): have the host look in the real menu.
+    if (d.stale && !working) {
+      try { d = { ...d, ...(await act(`${c.id}:model`, () => api(`api/session/${c.id}/models`, {}), { label: 'Reading the model list' })) }; }
+      catch (e) { if (!d.models) throw e; }
+    }
     if (popoverFor !== 'model') return;
+    if (!d.models) d.models = [];
     pop.innerHTML = draw(d.models, d.efforts); bind(pop);
+    pop.style.top = Math.max(8, anchor.getBoundingClientRect().top - pop.offsetHeight - 8) + 'px'; // it grew
   } catch (e) { pop.querySelector('.pop-note')?.replaceChildren(document.createTextNode(`Couldn't load: ${e.message}`)); }
 }
 function sameModel(m, statusModel) {
@@ -178,7 +187,7 @@ async function chooseModel(name, btn, pop) {
     });
     closePopover();
     if (r?.needsConfirm) { flash(`Claude Code wants a yes first: switching re-reads the whole conversation (slower, more tokens). Answer above.`, true); setTimeout(loadConvo, 150); }
-  } catch (e) { pop.classList.remove('locked'); btn.classList.remove('is-traversing'); flash(`Model not changed: ${e.message}`); if (e.code === 'picker') openTerm(true); }
+  } catch (e) { pop.classList.remove('locked'); btn.classList.remove('is-traversing'); flash(`Model not changed: ${e.message}`); if (e.code === 'picker') openTerm(true); if (e.code === 'no-model') closePopover(); }
 }
 async function chooseEffort(level, btn, pop) {
   const c = convo;
@@ -191,6 +200,25 @@ async function chooseEffort(level, btn, pop) {
     });
     closePopover();
   } catch (e) { pop.classList.remove('locked'); btn.classList.remove('is-traversing'); flash(`Effort not changed: ${e.message}`); }
+}
+
+/** Restart this session in place, on the newest Claude Code: /exit, `claude update`, start again in the same tmux session. */
+function openRestartMenu(anchor) {
+  const c = convo, s = c?.session; if (!s) return;
+  const busy = s.state !== 'idle' ? `${s.agent} is ${s.state === 'waiting' ? 'waiting on a question' : 'working'}. Restart once it's idle.`
+    : s.subagents?.some((x) => x.running) || s.bg?.length ? `${s.agent} still has work running in the background. A restart stops it.` : '';
+  const off = s.state !== 'idle' ? 'disabled' : '';
+  openPopover(anchor, `<div class="pop-head">Restart ${esc(s.agent)} <span class="dim">Claude Code ${esc(s.version || '')}${s.update ? ` → ${esc(s.update)} or newer` : ''}</span></div>
+    ${busy ? `<div class="pop-note">${esc(busy)}</div>` : ''}
+    <button class="pop-item" data-fresh="" ${off}><b>Keep the conversation</b><span class="pop-desc">Same chat, model and effort</span></button>
+    <button class="pop-item" data-fresh="1" ${off}><b>Start fresh</b><span class="pop-desc">New chat, on your default model</span></button>
+    <div class="pop-note">Exits, checks for a Claude Code update, and starts again in the same session. After a fresh start, this chat is under Past conversations.</div>`, (pop) => {
+    for (const b of pop.querySelectorAll('[data-fresh]')) b.onclick = async () => {
+      closePopover();
+      try { await act(`${c.id}:restart`, () => api(`api/session/${c.id}/restart`, { fresh: !!b.dataset.fresh }), { label: `Restarting ${s.agent}` }); loadConvo(); }
+      catch (e) { flash(`Not restarted: ${e.message}`); if (e.code === 'picker') openTerm(true); }
+    };
+  }, 'restart');
 }
 
 function renderStatus() {
@@ -210,7 +238,9 @@ function renderStatus() {
   const lim = [['5h', L.five], ['7d', L.seven]].filter(([, v]) => v).map(([k, v]) => `<span title="${k} usage limit · resets in ${countdown(v.resetsAt)}">${k} <b class="${pctCls(v.pct)}">${v.pct}%</b><span class="dim"> ${countdown(v.resetsAt)}</span></span>`);
   if (lim.length) parts.push(`<span class="sb-item limits">${lim.join('<span class="sep">·</span>')}</span>`);
   if (st?.cost) parts.push(`<span class="sb-item dim" title="Session time · lines added/removed">${dur(st.cost.ms)} · <span class="add">+${st.cost.added}</span>/<span class="del">−${st.cost.removed}</span></span>`);
-  if (ch?.notice) parts.push(`<span class="sb-item notice" title="From Claude Code">${esc(ch.notice)}</span>`);
+  const up = convo.session?.update, rst = convo.session?.restarting;
+  if (!rst && (up || /restart to update/i.test(ch?.notice || ''))) parts.push(`<button class="sb-chip update${Act.cls(sid + ':restart')}" data-act="restart" data-pop="1" title="A newer Claude Code is installed. Restart to use it.">Update${up ? ' to ' + esc(up) : ''}…</button>`);
+  else if (ch?.notice) parts.push(`<span class="sb-item notice" title="From Claude Code">${esc(ch.notice)}</span>`);
   const stale = st && Date.now() - st.at > 10 * 60e3 && convo.session?.state !== 'working';
   const html = `<div class="sb-left">${parts.join('')}${stale ? '<span class="sb-item dim" title="Claude Code redraws its status line when something happens">as of ' + esc(ago(new Date(st.at).toISOString())) + '</span>' : ''}</div>
     <div class="sb-right"><span class="sb-sync" title="When this bar last heard from the host"></span><button class="sb-chip termbtn ${termOpen ? 'on' : ''}" data-act="term" title="Show the terminal itself (keys go straight to it)">⌨ Terminal</button></div>`;
@@ -220,8 +250,11 @@ function renderStatus() {
   const live = $('livebar');
   if (live) {
     let h = '';
-    if (ch?.spinner && convo.session?.state === 'working') h += `<span class="spin-txt"><span class="spinner"></span>${esc(ch.spinner)}</span>`;
-    if (ch?.input?.text) h += `<span class="boxwarn${Act.cls(sid + ':box')}">The terminal's input box has text: <code>${esc(ch.input.text.length > 80 ? ch.input.text.slice(0, 79) + '…' : ch.input.text)}</code>
+    if (rst) h += rst.step === 'failed' ? `<span class="boxwarn">Restart didn't finish: ${esc(rst.error || '')}</span>`
+      : `<span class="spin-txt"><span class="spinner"></span>${rst.step === 'exiting' ? 'Restarting: closing Claude Code…' : 'Restarting: updating Claude Code and starting it again. A big update can take a few minutes.'}</span>`;
+    else if (ch?.spinner && convo.session?.state === 'working') h += `<span class="spin-txt"><span class="spinner"></span>${esc(ch.spinner)}</span>`;
+    if (rst) { /* the box is ours while it restarts */ }
+    else if (ch?.input?.text) h += `<span class="boxwarn${Act.cls(sid + ':box')}">The terminal's input box has text: <code>${esc(ch.input.text.length > 80 ? ch.input.text.slice(0, 79) + '…' : ch.input.text)}</code>
       <button class="btn sm ghost" data-box="pull" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Move it here</button><button class="btn sm ghost" data-box="clear" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Clear it</button></span>`;
     else if (ch?.input?.suggestion && !$('msg')?.value && convo.session?.state === 'idle') h += `<span class="suggest" title="Claude Code's suggested next prompt">Suggested: <code>${esc(ch.input.suggestion.slice(0, 100))}</code><button class="btn sm ghost" data-box="suggest">Use it</button></span>`;
     else if (ch?.input?.shell) h += `<span class="boxwarn">The terminal is in shell mode (!). Messages will leave it first unless they start with !.</span>`;
@@ -230,7 +263,7 @@ function renderStatus() {
   }
   // A menu has the keyboard (and it isn't a question the prompt card already handles): open the terminal.
   // Not while Terminus itself is driving a menu (model/effort): that one closes by itself.
-  const driving = Act.busy(sid + ':model') || Act.busy(sid + ':mode') || Act.busy(sid + ':rewind');
+  const driving = !!rst || Act.busy(sid + ':restart') || Act.busy(sid + ':model') || Act.busy(sid + ':mode') || Act.busy(sid + ':rewind');
   const picker = !!ch?.picker && convo.session?.state !== 'waiting' && !driving;
   if (picker && !convo.pickerSeen) { convo.pickerSeen = true; if (!termOpen) openTerm(true); }
   if (!picker && convo.pickerSeen) { convo.pickerSeen = false; if (termAuto) closeTerm(); }
@@ -261,6 +294,7 @@ function renderSendState() {
 async function statusAct(a, el) {
   if (a === 'mode') return openModeMenu(el);
   if (a === 'model') return openModelMenu(el);
+  if (a === 'restart') return openRestartMenu(el);
   if (a === 'term') return termOpen ? closeTerm() : openTerm(false);
 }
 
@@ -453,9 +487,10 @@ function openTerm(auto) {
     <span class="term-keys">${[['Esc', 'Escape'], ['↑', 'Up'], ['↓', 'Down'], ['←', 'Left'], ['→', 'Right'], ['Tab', 'Tab'], ['⇧Tab', 'BTab'], ['Space', 'Space'], ['Enter', 'Enter'], ['^C', 'C-c']]
       .map(([l, k]) => `<button class="btn sm ghost" data-tk="${k}">${l}</button>`).join('')}</span>
     <button class="icon-btn sm" id="term-close" title="Close (the session keeps running)">✕</button></div>
+    <div class="term-note" id="term-model" hidden><span><b>Enter</b> saves this as the default for every new session.</span><button class="btn sm" data-tk="s">Use for this session only</button></div>
     <div class="term-screen" id="term-screen" tabindex="0"><pre id="term-pre">Loading…</pre></div>`;
   $('term-close').onclick = () => closeTerm();
-  for (const b of el.querySelectorAll('[data-tk]')) b.onclick = () => { queueKey({ k: b.dataset.tk }); $('term-screen').focus(); };
+  for (const b of el.querySelectorAll('[data-tk]')) b.onclick = () => { queueKey(b.dataset.tk === 's' ? { t: 's' } : { k: b.dataset.tk }); $('term-screen').focus(); };
   const scr = $('term-screen');
   scr.addEventListener('keydown', termKeydown);
   scr.addEventListener('paste', (e) => { e.preventDefault(); const t = e.clipboardData.getData('text'); if (t) queueKey({ t }); });
@@ -477,6 +512,8 @@ async function pollTerm() {
     const pre = $('term-pre'); if (!pre) return;
     pre.innerHTML = d.rows.join('\n');
     fitTerm(d.rows);
+    // Claude Code's model menu: Enter there changes every new session, which is easy to do by accident.
+    const sm = $('term-model'); if (sm) sm.hidden = !/s to use this session only/.test(d.chrome?.hint || '');
     setOnline(true);
   } catch (e) { if (!e.status) setOnline(false); }
   finally { termBusy = false; }

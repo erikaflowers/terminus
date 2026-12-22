@@ -9,7 +9,7 @@ import { projectDirOf } from './repo.ts';
 export type Ev =
   | { n: number; t: string; kind: 'user'; text: string }
   | { n: number; t: string; kind: 'assistant'; text: string }
-  | { n: number; t: string; kind: 'command'; text: string }
+  | { n: number; t: string; kind: 'command'; text: string; out?: string }
   | { n: number; t: string; kind: 'tool'; id: string; name: string; title: string; detail?: string; diff?: { old: string; new: string }; files?: string[]; caption?: string }
   | { n: number; t: string; kind: 'result'; id: string; text: string; error: boolean }
   | { n: number; t: string; kind: 'compact'; text: string };
@@ -102,6 +102,7 @@ export class Transcript {
 
   sidechain: boolean;           // subagent transcripts are all sidechain lines; read them
   pings: { t: string; text: string }[] = []; // PushNotification calls not yet passed on (server drains this)
+  private cmd: { t: string; text: string } | null = null; // a slash command whose output hasn't come yet
   private primed = false;       // the first read is history: don't ping for it
 
   constructor(path: string, opts: { sidechain?: boolean } = {}) {
@@ -113,7 +114,7 @@ export class Transcript {
   update(): boolean {
     let size: number;
     try { size = statSync(this.path).size; } catch { return false; }
-    if (size < this.offset) { this.offset = 0; this.partial = ''; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
+    if (size < this.offset) { this.offset = 0; this.partial = ''; this.cmd = null; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
     if (size === this.offset) return false;
     const fd = openSync(this.path, 'r');
     try {
@@ -160,6 +161,10 @@ export class Transcript {
       case 'pr-link':
         if (d.prUrl && !m.prs.some((p) => p.url === d.prUrl)) m.prs.push({ url: d.prUrl, number: d.prNumber, repo: d.prRepository });
         return;
+      case 'system':
+        // Commands Claude Code runs itself (/model, /restart …) are system records in newer versions.
+        if (d.subtype === 'local_command' && typeof d.content === 'string' && (!d.isSidechain || this.sidechain)) this.userText(t, d.content);
+        return;
       case 'user':
       case 'assistant':
         break;
@@ -177,6 +182,7 @@ export class Transcript {
       m.lastKind = 'compact';
       return;
     }
+    if (d.isMeta || d.type === 'assistant') this.flushCmd();
     if (d.isMeta) return;
 
     const content = msg.content;
@@ -259,13 +265,24 @@ export class Transcript {
     const text = raw.replace(/<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>/g, '$1').trim();
     if (!text) return;
     const cmd = text.match(/<command-name>([^<]+)<\/command-name>/);
-    if (cmd) { this.push({ t, kind: 'command', text: cmd[1] }); return; }
+    if (cmd) { this.flushCmd(); this.cmd = { t, text: cmd[1] }; return; }
+    const out = text.match(/^<local-command-(?:stdout|stderr)>([\s\S]*?)<\/local-command-(?:stdout|stderr)>/);
+    if (out) { this.flushCmd(out[1]); return; }
+    this.flushCmd();
     if (/^<(local-command|system-reminder|bash-|task-notification)/.test(text)) return;
     if (text.startsWith('[Request interrupted')) { this.push({ t, kind: 'command', text: 'interrupted' }); return; }
     this.push({ t, kind: 'user', text: redact(clip(text, MAX_TEXT)) });
     this.meta.lastKind = 'user';
     this.meta.lastUser = redact(text.slice(0, 240));
     this.meta.lastUserAt = t;
+  }
+
+  /** Show the last slash command, with what Claude Code answered (that answer is often the only sign it was refused). */
+  private flushCmd(out?: string) {
+    const c = this.cmd; this.cmd = null;
+    const said = (out ?? '').replace(/\x1b\[[0-9;:?]*[A-Za-z]/g, '').trim();
+    if (!c || /^Kept model as /.test(said)) return; // opened and closed the model menu: nothing happened
+    this.push({ t: c.t, kind: 'command', text: c.text, ...(said ? { out: redact(clip(said, 4000)) } : {}) });
   }
 
   before(n: number, limit = 400): Ev[] {

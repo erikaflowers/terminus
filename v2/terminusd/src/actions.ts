@@ -3,7 +3,7 @@
 // `attach <name>` from any terminal and the reboot restore all keep working alongside this.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { TMUX } from './scan.ts';
@@ -131,7 +131,8 @@ export function resume(id: string, cwd: string, label: string): string {
   if (!/^[0-9a-f-]{36}$/.test(id)) throw new Error('bad conversation id');
   if (!existsSync(cwd)) throw new Error("that conversation's folder is gone");
   const base = (label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'resume').slice(0, 20);
-  let sess = `${base}-r${id.slice(0, 4)}`;
+  // The agent's own session name when it's free: focus, `attach <agent>` and the reboot restore go by it.
+  let sess = hasSession(base) ? `${base}-r${id.slice(0, 4)}` : base;
   for (let i = 2; hasSession(sess); i++) sess = `${base}-r${id.slice(0, 4)}${i}`;
   tmux(['new-session', '-d', '-s', sess, '-c', cwd]);
   tmux(['send-keys', '-t', `=${sess}:`, `${AGENT_CMD} --resume ${id}`, 'Enter']);
@@ -192,11 +193,42 @@ export async function setMode(pane: string, target: string): Promise<{ ok: boole
 // Model and effort go through Claude Code's own pickers with arrows + "s" (this session only).
 // Never Enter, a digit or "/model <name>": those save the default for every new session.
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-let lastModels: { name: string; desc: string }[] = [
-  { name: 'Default (recommended)', desc: '' }, { name: 'Opus 5.5', desc: '' }, { name: 'Fable 5.2', desc: '' },
-  { name: 'Sonnet 5.5', desc: '' }, { name: 'Haiku 5.5', desc: '' },
-];
-export const knownModels = () => lastModels;
+
+// Which models the menu offers depends on the Claude Code version (2.1.345 has no Opus 5.6), so the list
+// is read from the menu itself, kept per version, and read again after a day.
+interface ModelItem { n: number; name: string; desc: string; cursor: boolean }
+interface ModelList { at: number; models: { name: string; desc: string }[] }
+const MODELS_FILE = join(homedir(), '.terminus', 'models.json');
+let modelLists: Record<string, ModelList> | null = null;
+function lists() {
+  if (!modelLists) { try { modelLists = JSON.parse(readFileSync(MODELS_FILE, 'utf8')); } catch { /* first run */ } }
+  return (modelLists ??= {});
+}
+export function knownModels(version = ''): { models: ModelList['models'] | null; stale: boolean } {
+  const l = lists()[version];
+  return { models: l?.models ?? null, stale: !l || Date.now() - l.at > 24 * 3600e3 };
+}
+function parseModels(lines: string[], version: string): ModelItem[] {
+  const items: ModelItem[] = [];
+  for (const l of lines) {
+    const m = l.match(/^\s*(❯)?\s*(\d)\.\s+(.+?)(\s+✔)?\s{2,}(.*)$/);
+    if (m) items.push({ n: Number(m[2]), cursor: !!m[1], name: m[3].replace(/\s*✔$/, '').trim(), desc: m[5].trim() });
+  }
+  if (items.length && version) {
+    lists()[version] = { at: Date.now(), models: items.map(({ name, desc }) => ({ name, desc })) };
+    try { mkdirSync(join(homedir(), '.terminus'), { recursive: true, mode: 0o700 }); writeFileSync(MODELS_FILE, JSON.stringify(modelLists, null, 1)); } catch { /* kept in memory */ }
+  }
+  return items;
+}
+/** Open /model, read what it offers, and leave with Esc (changes nothing). */
+export async function readModels(pane: string, version: string) {
+  paneOk(pane);
+  const items = parseModels(await openPicker(pane, '/model', /Select model/), version);
+  tmux(['send-keys', '-t', pane, 'Escape']);
+  await waitChrome(pane, (c) => c.input.present, 2500);
+  if (!items.length) throw new Error("couldn't read the model menu");
+  return items.map(({ name, desc }) => ({ name, desc }));
+}
 
 async function openPicker(pane: string, cmd: string, ready: RegExp): Promise<string[]> {
   const c = chrome(pane);
@@ -215,18 +247,12 @@ async function openPicker(pane: string, cmd: string, ready: RegExp): Promise<str
   throw new Error(`${cmd} didn't open its menu`);
 }
 
-export async function setModel(pane: string, name: string): Promise<{ ok: boolean; model?: string; needsConfirm?: boolean }> {
+export async function setModel(pane: string, name: string, version = ''): Promise<{ ok: boolean; model?: string; needsConfirm?: boolean }> {
   paneOk(pane);
-  const lines = await openPicker(pane, '/model', /Select model/);
-  const items: { n: number; name: string; cursor: boolean; current: boolean; desc: string }[] = [];
-  for (const l of lines) {
-    const m = l.match(/^\s*(❯)?\s*(\d)\.\s+(.+?)(\s+✔)?\s{2,}(.*)$/);
-    if (m) items.push({ n: Number(m[2]), cursor: !!m[1], name: m[3].replace(/\s*✔$/, '').trim(), current: !!m[4] || /✔/.test(m[3]), desc: m[5].trim() });
-  }
-  if (items.length) lastModels = items.map((i) => ({ name: i.name, desc: i.desc }));
+  const items = parseModels(await openPicker(pane, '/model', /Select model/), version);
   const at = items.findIndex((i) => i.cursor);
   const to = items.findIndex((i) => i.name.toLowerCase() === name.toLowerCase());
-  if (at < 0 || to < 0) { tmux(['send-keys', '-t', pane, 'Escape']); throw new Error(`no model called "${name}" in the menu`); }
+  if (at < 0 || to < 0) { tmux(['send-keys', '-t', pane, 'Escape']); throw Object.assign(new Error(`${name} isn't in this session's model menu now. Older ones are in Full menu → More models.`), { code: 'no-model' }); }
   const key = to > at ? 'Down' : 'Up';
   for (let i = 0; i < Math.abs(to - at); i++) { tmux(['send-keys', '-t', pane, key]); await sleep(60); }
   await sleep(120);
@@ -384,15 +410,46 @@ export async function rewindCancel(pane: string): Promise<{ ok: boolean }> {
   return { ok: !!chrome(pane)?.input.present };
 }
 
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
+async function exitClaude(pane: string, pid: number, c: Chrome): Promise<boolean> {
+  await sendText(pane, '/exit', { clearLines: c.input.text ? c.input.text.split('\n').length : 0, leaveShell: c.input.shell });
+  for (let i = 0; i < 40 && alive(pid); i++) await sleep(250);
+  return !alive(pid);
+}
+
+/**
+ * Restart a session in place: /exit, update Claude Code, start it again in the same pane, so the tmux
+ * session (and the focus lock that goes by its name) stays. Claude Code's own /restart refuses while
+ * Remote Control is connected, and every crew session has it on.
+ * Returns once the start command is typed; the caller watches for the new process.
+ */
+const UPDATE_CMD = process.env.TERMINUS_UPDATE_CMD ?? 'claude update';
+export async function restartSession(pane: string, pid: number, opts: { resume?: string; model?: string; effort?: string }): Promise<void> {
+  paneOk(pane);
+  const c = chrome(pane);
+  if (!c?.input.present) throw Object.assign(new Error('A menu is open in its terminal. Close it first.'), { code: 'picker' });
+  if (c.input.text) throw Object.assign(new Error("The terminal's own input box has text in it. Move it or clear it first."), { code: 'box-has-text', boxText: c.input.text });
+  if (!(await exitClaude(pane, pid, c))) throw new Error('Sent /exit, but it is still running (it may be asking about background work). Check the Terminal.');
+  const atShell = () => /^(-?zsh|-?bash|sh|fish|login)$/.test(tmux(['display-message', '-p', '-t', pane, '#{pane_current_command}']).trim());
+  for (let i = 0; i < 20 && !atShell(); i++) await sleep(150);
+  if (!atShell()) throw new Error("It quit, but its terminal isn't back at a shell prompt.");
+  let cmd = AGENT_CMD;
+  if (opts.resume && /^[0-9a-f-]{36}$/.test(opts.resume)) {
+    cmd += ` --resume ${opts.resume}`;
+    // A session-only model or effort isn't kept by --resume; these flags are session-only too.
+    if (opts.model && /^[a-z0-9.[\]-]+$/i.test(opts.model)) cmd += ` --model '${opts.model}'`;
+    if (opts.effort && EFFORTS.includes(opts.effort)) cmd += ` --effort ${opts.effort}`;
+  }
+  tmux(['send-keys', '-t', pane, '-l', `${UPDATE_CMD}; ${cmd}`]);
+  tmux(['send-keys', '-t', pane, 'Enter']);
+}
+
 /** End a Claude Code session: /exit, wait for it to quit, then close its tmux session if nothing else is in it. */
 export async function endSession(pane: string, pid: number): Promise<{ ok: boolean; closedTmux?: string }> {
   paneOk(pane);
   const c = chrome(pane);
   if (!c?.input.present) throw Object.assign(new Error('A menu is open in its terminal. Close it first.'), { code: 'picker' });
-  await sendText(pane, '/exit', { clearLines: c.input.text ? c.input.text.split('\n').length : 0, leaveShell: c.input.shell });
-  const alive = () => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === 'EPERM'; } };
-  for (let i = 0; i < 40 && alive(); i++) await sleep(250);
-  if (alive()) return { ok: false };
+  if (!(await exitClaude(pane, pid, c))) return { ok: false };
   // Only close the tmux session when this was its only pane and it's back at a shell prompt.
   try {
     const sess = tmux(['display-message', '-p', '-t', pane, '#{session_name}']).trim();

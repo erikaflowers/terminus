@@ -3,7 +3,7 @@
 // pane, status and session id. Only those .json files are read; the .key files next to them
 // are credentials and are never opened.
 
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { readdirSync, readFileSync, readlinkSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
@@ -38,7 +38,10 @@ export interface ClaudeSession {
   agentKey: string;    // "renner", used for color
   group: string;
   waiting: boolean;    // a permission prompt is on screen
+  menu?: boolean;      // a menu she opened (/model, /config, /resume …) has the keyboard; not a question
+  restarting?: Restarting; // set by restart.ts while the session is being restarted
 }
+export interface Restarting { step: 'exiting' | 'updating' | 'failed'; error?: string }
 
 function sh(cmd: string, args: string[]): string {
   try { return execFileSync(cmd, args, { encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'] }); }
@@ -94,6 +97,15 @@ function waitingOnHuman(paneId?: string): boolean {
   return WAIT_RE.test(txt);
 }
 
+function yesNoOnScreen(paneId?: string): boolean {
+  return !!paneId && /^\s*❯?\s*1\.\s+Yes\b/m.test(sh(TMUX, ['capture-pane', '-p', '-t', paneId]));
+}
+
+/** The Claude Code version a new session would start on (the installed one, not the newest released). */
+export function installedVersion(): string | undefined {
+  try { return basename(readlinkSync(join(HOME, '.local', 'bin', 'claude'))).match(/^\d+\.\d+\.\d+$/)?.[0]; } catch { return undefined; }
+}
+
 export function listClaude(panes: Pane[]): ClaudeSession[] {
   let files: string[] = [];
   try { files = readdirSync(SESSIONS_DIR).filter((f) => /^\d+\.json$/.test(f)); } catch { return []; }
@@ -109,6 +121,9 @@ export function listClaude(panes: Pane[]): ClaudeSession[] {
     const tmuxSession = pane?.session ?? (tm ? tm.split(':')[0] : undefined);
     const cwd = String(d.cwd ?? '');
     const who = identify(cwd, tmuxSession);
+    // Newer Claude Code reports "waiting" for its own menus too, with this reason (seen on 2.1.355).
+    // A yes/no dialog ("Switch model?") has the same reason, but that one is a question for her.
+    const menu = d.status === 'waiting' && d.waitingFor === 'dialog open' && !yesNoOnScreen(paneId);
     out.push({
       id: d.sessionId,
       pid: d.pid,
@@ -122,7 +137,8 @@ export function listClaude(panes: Pane[]): ClaudeSession[] {
       transcript: findTranscript(d.sessionId, cwd),
       ...who,
       // Claude Code reports "waiting" itself when a prompt is up; the screen check catches older versions.
-      waiting: d.status === 'waiting' || (d.status !== 'busy' && waitingOnHuman(paneId)),
+      waiting: !menu && (d.status === 'waiting' || (d.status !== 'busy' && waitingOnHuman(paneId))),
+      menu,
     });
   }
   return out.sort((a, b) => a.group.localeCompare(b.group) || a.agent.localeCompare(b.agent));

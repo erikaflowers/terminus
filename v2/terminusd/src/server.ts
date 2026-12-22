@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
-import { listPanes, listClaude, type ClaudeSession, type Pane } from './scan.ts';
+import { listPanes, listClaude, installedVersion, type ClaudeSession, type Pane, type Restarting } from './scan.ts';
 import { Transcript } from './transcript.ts';
 import { redact } from './redact.ts';
 import { listProjects, browse } from './projects.ts';
@@ -104,7 +104,7 @@ function lockNote(s: ClaudeSession): string {
 }
 const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
-import { sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
+import { restartSession, readModels, sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
@@ -125,6 +125,7 @@ const WEB = join(dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const HOST = (process.env.TERMINUS_HOST_NAME ?? hostname()).split('.')[0];
 
 let sessions: ClaudeSession[] = [];
+let installed: string | undefined;
 let otherPanes: Pane[] = [];
 let scannedAt = '';
 let lastSig = '';
@@ -144,10 +145,30 @@ function transcriptFor(s: ClaudeSession): Transcript | undefined {
   return t;
 }
 
+// Sessions being restarted (actions.ts restartSession). While Claude Code is down there's no process to
+// find, so the old session stays listed, marked, until a new one reports in on the same pane.
+const RESTART_MS = 5 * 60_000; // an update can be a 300 MB download
+const restarts = new Map<string, { s: ClaudeSession; at: number; r: Restarting }>();
+function withRestarts(found: ClaudeSession[], panes: Pane[]): ClaudeSession[] {
+  for (const [id, x] of restarts) {
+    const back = found.find((s) => s.paneId === x.s.paneId && s.pid !== x.s.pid);
+    if (back) { restarts.delete(id); console.log(`${new Date().toISOString()} restarted ${back.agent} (${back.tmuxSession}): ${x.s.version} -> ${back.version}`); continue; }
+    if (!panes.some((p) => p.paneId === x.s.paneId)) { restarts.delete(id); continue; }
+    if (x.r.step !== 'failed' && Date.now() - x.at > RESTART_MS) x.r = { step: 'failed', error: "Claude Code hasn't come back. Check the Terminal." };
+    const live = found.find((s) => s.id === id);
+    if (Date.now() - x.at > 3 * RESTART_MS) { restarts.delete(id); continue; } // given up on
+    if (live && x.r.step === 'failed') { restarts.delete(id); continue; } // it never quit: nothing to stand in for
+    if (live) live.restarting = x.r;
+    else found.push({ ...x.s, status: 'idle', waiting: false, menu: false, restarting: x.r });
+  }
+  return found;
+}
+
 function scan() {
   try {
     const panes = listPanes();
-    sessions = listClaude(panes);
+    installed = installedVersion();
+    sessions = withRestarts(listClaude(panes), panes);
     const claudePanes = new Set(sessions.map((s) => s.paneId).filter(Boolean));
     otherPanes = panes.filter((p) => !claudePanes.has(p.paneId));
     for (const s of sessions) {
@@ -159,7 +180,7 @@ function scan() {
     forget(new Set(sessions.map((s) => s.id)));
     scannedAt = new Date().toISOString();
     // Tell open apps when anything visible changed, hooks or not.
-    const sig = sessions.map((s) => `${s.id}:${state(s)}:${transcripts.get(s.id)?.seq ?? 0}`).join('|');
+    const sig = sessions.map((s) => `${s.id}:${state(s)}:${s.restarting?.step ?? ''}:${transcripts.get(s.id)?.seq ?? 0}`).join('|');
     if (sig !== lastSig) { lastSig = sig; broadcast('state', { at: scannedAt }); }
   } catch (e) {
     console.error('scan failed', e);
@@ -167,6 +188,7 @@ function scan() {
 }
 
 function state(s: ClaudeSession, t?: Transcript): string {
+  if (s.restarting) return 'idle';
   if (s.waiting) return 'waiting';
   if (s.status === 'busy') return 'working';
   return 'idle';
@@ -178,7 +200,8 @@ function summary(s: ClaudeSession) {
   return {
     id: s.id, agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
     tmux: s.tmuxSession, pane: s.paneId, pid: s.pid, version: s.version, startedAt: s.startedAt,
-    state: state(s, t), status: s.status,
+    state: state(s, t), status: s.status, restarting: s.restarting,
+    update: installed && s.version && installed !== s.version ? installed : undefined,
     title: m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
     prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
     ...(({ dir, pinned }) => ({ repo: base(dir), focusLocked: pinned }))(repoChoice(s)),
@@ -351,7 +374,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       return json(res, { ...scr, pane: s.paneId, tmux: s.tmuxSession });
     }
     if (sub[2] === 'commands') return json(res, { commands: commandsFor(cwd, repoChoice(s).dir) });
-    if (sub[2] === 'models') return json(res, { models: knownModels(), efforts: EFFORTS, current: readStatus(s.id) });
+    if (sub[2] === 'models') return json(res, { ...knownModels(s.version), efforts: EFFORTS, current: readStatus(s.id) });
     filesFor(url.searchParams.get('q') ?? '', cwd, repoChoice(s).dir).then((files) => json(res, { files })).catch(() => json(res, { files: [] }));
     return;
   }
@@ -489,11 +512,13 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|effort|answer|rewind|end)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|models|effort|answer|rewind|end|restart)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
+      // The Terminal still works while it restarts (to see or fix a stuck one); nothing else does.
+      if (s.restarting && m[2] !== 'keys') return json(res, { error: `${s.agent} is restarting.`, code: 'restarting' }, 409);
       if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question or prompt open. Answer it first (the buttons above the box), then send.` }, 409);
       const pane = s.paneId;
       // Everything below types into the pane, so it runs one at a time per pane (actions.ts withPane).
@@ -506,9 +531,26 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       }
       if (m[2] === 'model') {
         if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Switch the model when it's idle (or Stop it first).`), { code: 'busy' });
-        const r = await setModel(pane, String(body.model ?? ''));
+        const r = await setModel(pane, String(body.model ?? ''), s.version);
         log(`model ${r.model} (this session) -> ${s.agent} (${s.tmuxSession})`);
         return r;
+      }
+      if (m[2] === 'models') {
+        if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working.`), { code: 'busy' });
+        return { models: await readModels(pane, s.version ?? '') };
+      }
+      if (m[2] === 'restart') {
+        if (s.status === 'busy' || s.waiting) throw Object.assign(new Error(`${s.agent} is ${s.waiting ? 'waiting on a question' : 'working'}. Restart it when it's idle.`), { code: 'busy' });
+        const st = readStatus(s.id);
+        // Nothing said yet means nothing saved to resume.
+        const keep = !body.fresh && !!transcriptFor(s)?.events.some((e) => e.kind === 'user' || e.kind === 'assistant');
+        const x = { s: { ...s }, at: Date.now(), r: { step: 'exiting' } as Restarting };
+        restarts.set(s.id, x); scan();
+        try { await restartSession(pane, s.pid, keep ? { resume: s.id, model: st?.modelId, effort: st?.effort } : {}); }
+        catch (e: any) { x.r = { step: 'failed', error: e.message }; log(`restart ${s.agent} (${s.tmuxSession}) failed: ${e.message}`); scan(); throw Object.assign(e, { code: e.code ?? 'restart' }); }
+        x.r = { step: 'updating' };
+        log(`restart ${s.agent} (${s.tmuxSession}) ${keep ? 'keeping the conversation' : 'fresh'}`);
+        return { restarting: true };
       }
       if (m[2] === 'effort') {
         if (s.status === 'busy') throw Object.assign(new Error(`${s.agent} is working. Change effort when it's idle.`), { code: 'busy' });

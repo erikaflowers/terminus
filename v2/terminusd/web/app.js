@@ -234,7 +234,7 @@ async function loadConvo() {
     c.subagents = d.subagents || []; c.activity = d.activity || [];
     markAgentTools(c);
     c.seq = Math.max(c.seq, d.seq);
-    c.loaded = true;
+    c.loaded = true; c.misses = 0;
     renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus(); refreshWork();
   } catch (e) {
     if (!e.status) setOnline(false);
@@ -247,6 +247,8 @@ async function loadConvo() {
       location.hash = 's=' + next.id;
       return;
     }
+    // The host list can lag a moment behind a restart or /clear: look again before calling it over.
+    if (e.status === 404 && convo === c && (c.misses = (c.misses || 0) + 1) < 4) { loadHost(); return; }
     if (e.status === 404 && convo === c) {
       c.ended = true;
       $('chat').insertAdjacentHTML('beforeend', '<div class="divider">This session has ended.</div>');
@@ -487,6 +489,10 @@ async function submit(clear) {
   const typed = ta.value;
   const text = att ? (typed.trim() ? typed.replace(/\s+$/, '') + '\n\n' + att : att) : typed;
   if (!text.trim() || !convo) return;
+  // These two have a version here that avoids a trap: Claude Code's /restart refuses while Remote Control
+  // is on, and Enter in its /model menu saves the default for every new session.
+  const own = { '/restart': openRestartMenu, '/model': openModelMenu }[text.trim()];
+  if (own) { ta.value = ''; Drafts.set(convo.id, ''); autosize(); return own($('statusbar').querySelector('[data-act=model]') || $('send')); }
   const c = convo;
   saveDraftNow(); closePalette();
   // The "sent" note goes up before the request: on a slow link the message can show up in the
@@ -584,7 +590,7 @@ function parsePrompt(lines) {
   const opts = [];
   for (const l of lines || []) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
   const body = (lines || []).filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel|to navigate)/i.test(l))
-    .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    .join('\n').replace(/[─━═▔╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const question = body.split('\n').map((x) => x.replace(/^[⏺●☐\s]+/, '').trim()).filter(Boolean).reverse().find((x) => /\?$/.test(x)) || body.split('\n').filter(Boolean).pop() || '';
   return { opts, body, question };
 }
@@ -603,7 +609,7 @@ function renderPrompt() {
   const opts = [];
   for (const l of lines) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
   const body = lines.filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
-    .join('\n').replace(/[─━═╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
+    .join('\n').replace(/[─━═▔╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const ans = convo.answering, phase = Act.phase(convo.id + ':answer');
   const b = (k, label, primary) => `<button class="btn ${primary ? '' : 'ghost'}${ans === k ? ' is-' + (phase || 'traversing') : ''}" data-k="${k}" ${ans ? 'disabled' : ''}>${label}</button>`;
   const peer = /wants to (message|send)|message from|from another session/i.test(body);
@@ -687,7 +693,7 @@ function eventNode(e) {
       : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);
   }
   else if (e.kind === 'assistant') { d.className = 'msg-assistant'; d.innerHTML = md(e.text); }
-  else if (e.kind === 'command') { d.className = 'marker'; d.textContent = '/' + e.text.replace(/^\//, ''); }
+  else if (e.kind === 'command') { d.className = 'marker' + (e.out ? ' has-out' : ''); d.innerHTML = `<b>${esc('/' + e.text.replace(/^\//, ''))}</b>${e.out ? `<div class="cmd-out">${esc(e.out.replace(/`([^`\n]+)`/g, '$1'))}</div>` : ''}`; }
   else if (e.kind === 'compact') { d.className = 'divider'; d.textContent = e.text; }
   else return null;
   return d;
@@ -897,9 +903,9 @@ function renderInspector() {
     <div class="insp-sec"><h3>Session</h3><dl class="kv">
       <dt>Folder</dt><dd>${esc(s.cwd)}</dd><dt>Branch</dt><dd>${esc(s.branch || '—')}</dd>
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
-      <dt>Claude</dt><dd>${esc(s.version || '')}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
+      <dt>Claude</dt><dd>${esc(s.version || '')}${s.update ? ` <span class="muted">(${esc(s.update)} installed)</span>` : ''}</dd><dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}
-    <div class="insp-acts"><button class="btn sm ghost" data-end="1">End session…</button></div></div>`;
+    <div class="insp-acts"><button class="btn sm ghost" data-restart="1" data-pop="1">${s.update ? 'Update & restart…' : 'Restart…'}</button><button class="btn sm ghost" data-end="1">End session…</button></div></div>`;
   if (main.dataset.html !== html && !main.contains(document.activeElement)) { main.innerHTML = html; main.dataset.html = html; bindRepo(main); bindMissions(main); bindInspActs(main);
     const pd = main.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
 }
@@ -933,6 +939,8 @@ function bindInspActs(el) {
   for (const b of el.querySelectorAll('[data-cmd]')) b.onclick = () => sendCommand(b.dataset.cmd, b);
   const e = el.querySelector('[data-end]');
   if (e) e.onclick = () => endSessionFlow(convo?.session, e);
+  const r = el.querySelector('[data-restart]');
+  if (r) r.onclick = () => openRestartMenu(r);
 }
 /** End a session: confirm, /exit, close its tmux session if that was all it held. */
 async function endSessionFlow(s, btn) {

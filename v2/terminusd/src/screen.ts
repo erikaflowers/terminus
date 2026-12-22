@@ -16,7 +16,8 @@ export function capture(pane: string, ansi = false): string[] | null {
   if (!/^%\d+$/.test(pane)) return null;
   const r = spawnSync(TMUX, ['capture-pane', '-p', '-N', ...(ansi ? ['-e'] : []), '-t', pane], { encoding: 'utf8', timeout: 3000 });
   if (r.status !== 0) return null;
-  return r.stdout.replace(/\n$/, '').split('\n');
+  // Links come through as OSC 8 sequences; keep their text only.
+  return r.stdout.replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\n$/, '').split('\n');
 }
 
 export interface Chrome {
