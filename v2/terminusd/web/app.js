@@ -946,6 +946,7 @@ function renderTop() {
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
     <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
+    <button class="icon-btn phone-only" onclick="toggleShell()" aria-label="Terminal" title="Terminal: a plain shell on the Mini">&gt;_</button>
     <button class="icon-btn" id="tog-board" aria-label="Board" title="A Relic board beside this chat">▦</button>
     <button class="icon-btn" id="tog-insp" aria-label="Inspector" title="Inspector">☰</button>`;
   $('tog-board').onclick = () => (Board.open ? closeBoard() : openBoards());

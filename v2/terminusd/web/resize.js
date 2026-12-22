@@ -4,9 +4,9 @@
 'use strict';
 
 (() => {
-  const KEYS = { inspector: 'terminus.w.inspector', doc: 'terminus.w.doc' };
-  const VARS = { inspector: '--inspector-w', doc: '--doc-w' };
-  const MIN = { inspector: 240, doc: 320 };
+  const KEYS = { inspector: 'terminus.w.inspector', doc: 'terminus.w.doc', shell: 'terminus.w.shell' };
+  const VARS = { inspector: '--inspector-w', doc: '--doc-w', shell: '--sh-w' };
+  const MIN = { inspector: 240, doc: 320, shell: 320 };
   const MAIN_MIN = 360; // the chat never gets narrower than this
   const shell = document.getElementById('shell');
   const grip = document.createElement('div');
@@ -14,8 +14,9 @@
   grip.title = 'Drag to resize · double-click to reset';
   document.body.appendChild(grip);
 
-  const which = () => (shell.classList.contains('doc-open') ? 'doc' : 'inspector');
-  const col = () => document.getElementById(which() === 'doc' ? 'docpane' : 'inspector');
+  const which = () => (shell.classList.contains('doc-open') ? 'doc' : shell.classList.contains('sh-open') ? 'shell' : 'inspector');
+  // With the terminal open (shell.js) the column is two panes, or only the terminal: same edge either way.
+  const col = () => document.getElementById(shell.classList.contains('sh-open') ? 'shellpane' : which() === 'doc' ? 'docpane' : 'inspector');
   const sideW = () => document.querySelector('.sidebar')?.getBoundingClientRect().width ?? 0;
   const clamp = (k, w) => Math.round(Math.max(MIN[k], Math.min(w, innerWidth - sideW() - MAIN_MIN)));
 
@@ -33,7 +34,7 @@
     const fixed = el && getComputedStyle(el).position === 'fixed';
     const show = innerWidth > 1180 && r && r.width > 0 && !fixed;
     grip.hidden = !show;
-    if (show) { grip.style.left = (r.left - 4) + 'px'; grip.style.top = r.top + 'px'; grip.style.height = r.height + 'px'; }
+    if (show) { grip.style.left = (r.left - 4) + 'px'; const whole = el.id === 'shellpane' ? shell.getBoundingClientRect() : r; grip.style.top = whole.top + 'px'; grip.style.height = whole.height + 'px'; }
   }
 
   grip.addEventListener('pointerdown', (e) => {
@@ -60,7 +61,7 @@
   // Follow the column as panes open and close, the window resizes, or the layout changes.
   new MutationObserver(() => requestAnimationFrame(place)).observe(shell, { attributes: true, attributeFilter: ['class'] });
   const ro = new ResizeObserver(() => place());
-  for (const id of ['inspector', 'docpane']) { const el = document.getElementById(id); if (el) { ro.observe(el); new MutationObserver(() => requestAnimationFrame(place)).observe(el, { attributes: true, attributeFilter: ['hidden'] }); } }
+  for (const id of ['inspector', 'docpane', 'shellpane']) { const el = document.getElementById(id); if (el) { ro.observe(el); new MutationObserver(() => requestAnimationFrame(place)).observe(el, { attributes: true, attributeFilter: ['hidden'] }); } }
   addEventListener('resize', apply);
   apply();
 })();
