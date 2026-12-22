@@ -120,6 +120,7 @@ import { portrait, portraitKeys } from './portraits.ts';
 import { readFile, saveFile } from './files.ts';
 import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 import { getHopper, hopperOp, hopperText, hopperCounts } from './hopper.ts';
+import { isShell, shellGet, shellPost } from './shell.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -173,7 +174,7 @@ function scan() {
     installed = installedVersion();
     sessions = withRestarts(listClaude(panes), panes);
     const claudePanes = new Set(sessions.map((s) => s.paneId).filter(Boolean));
-    otherPanes = panes.filter((p) => !claudePanes.has(p.paneId));
+    otherPanes = panes.filter((p) => !claudePanes.has(p.paneId) && !isShell(p.session)); // her own shells have the Terminal pane
     for (const s of sessions) {
       const t = transcriptFor(s);
       // An agent pinged her on purpose (PushNotification): pass it to the apps for a notification.
@@ -241,7 +242,9 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/shell.js': 'shell.js',
+  '/vendor/xterm.js': 'vendor/xterm.js', '/vendor/xterm.css': 'vendor/xterm.css', '/vendor/addon-fit.js': 'vendor/addon-fit.js', '/vendor/addon-web-links.js': 'vendor/addon-web-links.js', '/vendor/addon-unicode-graphemes.js': 'vendor/addon-unicode-graphemes.js',
+  '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
@@ -342,6 +345,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     return json(res, { events: ev });
   }
   if (path === '/api/events') return subscribe(req, res);
+  if (path === '/api/shell' || path.startsWith('/api/shell/')) return shellGet(req, res, path, url.searchParams, who.who, (o, c) => json(res, o, c));
   if (path === '/api/prefs') return json(res, getPrefs());
   if (path === '/api/focus') {
     const sid = url.searchParams.get('sid'), pane = url.searchParams.get('pane');
@@ -649,6 +653,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       let after = null; try { after = chrome(pane); if (after) after.input.text = redact(after.input.text); } catch { /* gone */ }
       return json(res, { ok: true, ...out, chrome: after, ms: Date.now() - t0 });
     }
+    if (path.startsWith('/api/shell/')) return await shellPost(req, path, body, who, (o, c) => json(res, o, c), log);
     if (path === '/api/chat') {
       // Start an offline chat again, or hide it from / bring it back to the sidebar. Its history is never deleted.
       const key = archive.chatOfSession(String(body.sid ?? ''));

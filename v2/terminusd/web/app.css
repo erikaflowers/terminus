@@ -857,3 +857,55 @@ body.col-resizing iframe { pointer-events: none; }
 .nav-closed .nav-pane { display: flex; justify-content: space-between; gap: 8px; }
 .linkish { font-size: 12px; text-decoration: underline; color: inherit; }
 .old-row { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 13px; }
+
+/* ── Terminal pane (shell.js): a plain shell in the right column. Half: under the inspector or document. Full: all of it ── */
+.shellpane { --term-bg: var(--term-bg0); --term-fg: var(--term-fg0); position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--term-bg); color: var(--term-fg); border-left: 1px solid var(--border); }
+.nav-item.on .nav-ico { color: var(--sidebar-live); opacity: 1; }
+.sh-grip { position: absolute; left: 0; right: 0; top: -4px; height: 9px; z-index: 6; cursor: row-resize; touch-action: none; }
+.sh-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; background: var(--term-head); font-size: 12px; border-top: 1px solid var(--term-border); }
+.sh-pick { flex: 1; min-width: 0; text-align: left; display: flex; flex-direction: column; line-height: 1.35; }
+.sh-pick b { font-size: 13px; font-weight: 600; }
+.sh-pick i { font-style: normal; color: var(--term-dim); }
+.sh-where { font-family: var(--font-mono); font-size: 11px; color: var(--term-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shellpane .btn.sm { background: var(--term-key); color: var(--term-fg); border-color: var(--term-key-line); padding: 3px 9px; font-size: 12px; }
+html[data-skin] .shellpane :is(.btn.sm, .icon-btn.sm):hover { background: var(--term-key-line); color: var(--term-fg); }
+.sh-size svg { width: 14px; height: 14px; }
+.sh-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 6px 12px; font-size: 12.5px; background: var(--warning-bg); color: var(--text-primary); }
+.sh-screen { flex: 1; min-height: 0; margin: 6px 0 6px 10px; overflow: hidden; }
+.sh-elsewhere .sh-screen { overflow: auto; }
+.sh-keys { display: none; gap: 5px; padding: 6px 8px; overflow-x: auto; background: var(--term-head); }
+.sh-keys .btn { flex: none; min-width: 40px; }
+.sh-keys .btn.on { background: var(--accent); color: var(--on-accent); }
+.phone-only { display: none; }
+@media (pointer: coarse) { .sh-keys { display: flex; } }
+@media (min-width: 761px) {
+  .shell.sh-open { grid-template-rows: minmax(0, 1fr) minmax(0, var(--sh-h, 50%)); }
+  .shell.sh-open > .sidebar { grid-area: 1 / 1 / -1 / 2; }
+}
+@media (min-width: 1181px) {
+  .shell.sh-open:not(.doc-open) { grid-template-columns: var(--sidebar-w) minmax(340px, 1fr) var(--sh-w, clamp(420px, 36vw, 640px)); }
+  .shell.sh-open > .main { grid-area: 1 / 2 / -1 / 3; }
+  .shell.sh-open > :is(.inspector, .docpane) { grid-area: 1 / 3 / 2 / 4; }
+  .shell.sh-open > .shellpane { grid-area: 2 / 3 / 3 / 4; }
+  /* Nothing above it to share the column with: no inspector, or a view without one. */
+  .shell.sh-open:is(.sh-full, .no-inspector:not(.doc-open), .fx-wide:not(.doc-open)) > .shellpane { grid-area: 1 / 3 / -1 / 4; }
+  .shell.sh-open:is(.no-inspector, .fx-wide):not(.sh-full):not(.doc-open) :is(.sh-size, .sh-grip), .shell.sh-full .sh-grip { display: none; }
+  .shell.sh-full > :is(.inspector, .docpane) { display: none; }
+}
+/* Narrower: the inspector and documents are overlays there, so the terminal sits under the chat instead. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .shell.sh-open { grid-template-columns: var(--sidebar-w) minmax(0, 1fr); }
+  .shell.sh-open > .main { grid-area: 1 / 2 / 2 / 3; }
+  .shell.sh-open > .shellpane { grid-area: 2 / 2 / 3 / 3; }
+  .shell.sh-full > .main { display: none; }
+  .shell.sh-full > .shellpane { grid-area: 1 / 2 / -1 / 3; }
+  .shell.sh-full .sh-grip { display: none; }
+}
+@media (max-width: 760px) {
+  .phone-only { display: grid; }
+  .shellpane { position: fixed; left: 0; right: 0; top: var(--sh-top, 0); height: var(--sh-vh, 100dvh); z-index: 45; border: 0; }
+  .sh-head { padding-top: max(8px, env(safe-area-inset-top)); }
+  html.in-app .sh-head { padding-left: 86px; }
+  .sh-size, .sh-grip { display: none; }
+  .sh-keys { display: flex; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
+}
