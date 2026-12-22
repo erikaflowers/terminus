@@ -52,6 +52,7 @@ function setOnline(ok) {
   document.documentElement.classList.toggle('offline', offline);
   const b = $('conn');
   if (b) b.hidden = !offline;
+  if (typeof renderSync === 'function') renderSync();
 }
 window.terminusConnection = setOnline; // the desktop app calls this when its own check fails or recovers
 window.addEventListener('offline', () => setOnline(false));
@@ -233,7 +234,7 @@ function renderStatus() {
     const live = $('livebar'), busy = s.waking || Act.busy(convo.id + ':wake');
     setHTML(live, busy ? `<span class="spin-txt"><span class="spinner"></span>Starting ${esc(s.agent)}: checking for a Claude Code update first. A big one can take a few minutes.</span>` : s.wakeError ? `<span class="boxwarn">${esc(s.wakeError)}</span>` : '');
     live.hidden = !(busy || s.wakeError);
-    paintBars(); renderSendState();
+    paintBars(); renderAsk(); renderSendState();
     return;
   }
   const st = convo.status, ch = convo.chrome;
@@ -276,12 +277,12 @@ function renderStatus() {
   }
   // A menu has the keyboard (and it isn't a question the prompt card already handles): open the terminal.
   // Not while Terminus itself is driving a menu (model/effort): that one closes by itself.
-  const driving = !!rst || Act.busy(sid + ':restart') || Act.busy(sid + ':model') || Act.busy(sid + ':mode') || Act.busy(sid + ':rewind');
+  const driving = !!rst || !!convo.aside || Act.busy(sid + ':restart') || Act.busy(sid + ':model') || Act.busy(sid + ':mode') || Act.busy(sid + ':rewind');
   const picker = !!ch?.picker && convo.session?.state !== 'waiting' && !driving;
   if (picker && !convo.pickerSeen) { convo.pickerSeen = true; if (!termOpen) openTerm(true); }
   if (!picker && convo.pickerSeen) { convo.pickerSeen = false; if (termAuto) closeTerm(); }
   const ta = $('msg'); if (ta) ta.closest('.composer')?.classList.toggle('blocked', picker);
-  renderSendState();
+  renderAsk(); renderAside(); renderSendState();
 }
 
 /** The Send and Stop buttons reflect their own round trips. */
@@ -293,7 +294,8 @@ function renderSendState() {
     const p = Act.phase(sid + ':send');
     send.disabled = !!p || convo.session?.state === 'offline';
     send.classList.toggle('is-traversing', p === 'traversing');
-    send.textContent = p ? 'Sending…' : 'Send';
+    const m = sendMode();
+    send.textContent = m === 'side' ? (p ? 'Asking…' : 'Ask') : p ? 'Sending…' : 'Send';
   }
   if (stop) {
     const p = Act.phase(sid + ':stop');
@@ -460,7 +462,7 @@ function composerKeydown(e) {
   if (e.altKey && (e.code === 'KeyP')) { e.preventDefault(); const b = document.querySelector('#statusbar [data-act=model]'); if (b) openModelMenu(b); return; } // opt+p: model
   if (e.altKey && (e.code === 'KeyO')) { e.preventDefault(); sendCommand('/fast'); return; }  // opt+o: fast mode
   const touch = matchMedia('(pointer: coarse)').matches;
-  if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && !touch) { e.preventDefault(); submit(); return; }
+  if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && !touch) { e.preventDefault(); if ((e.metaKey || e.ctrlKey) && sendMode() === 'side') { convo.sendAs = convo.keepOnce = 'message'; } submit(); return; }
   if (e.key === 'ArrowUp' && ta.selectionStart === 0 && ta.selectionEnd === 0 || (e.key === 'ArrowUp' && !ta.value)) {
     const list = historyList(); if (!list.length) return;
     e.preventDefault();
@@ -487,7 +489,7 @@ function composerInput() {
   const ta = $('msg');
   autosize(); saveDraftSoon(); hist.i = -1;
   ta.closest('.composer')?.classList.toggle('shell', ta.value.startsWith('!'));
-  updatePalette();
+  updatePalette(); renderAsk(); renderSendState();
 }
 
 // ── Terminal drawer ───────────────────────────────────────────────────────────
@@ -579,6 +581,7 @@ function composerHTML(s) {
     <div id="term" class="term" hidden></div>
     <div id="prompt"></div>
     <div id="queued" class="queued" hidden></div>
+    <div id="aside-note" class="aside-note" hidden></div>
     <div id="pending-note" class="pending-note" hidden></div>
     <div id="livebar" class="livebar" hidden></div>
     <div class="composer-box">
@@ -592,6 +595,7 @@ function composerHTML(s) {
       </form>
       <div class="statusbar" id="statusbar"></div>
     </div>
+    <div class="ask-pills" id="ask-pills" hidden></div>
     <div class="composer-hint" id="hint"></div>
   </div>`;
 }
@@ -644,6 +648,7 @@ function renderAttach() {
   const L = attList();
   el.hidden = !L.length;
   setHTML(el, L.map((a) => `<span class="att ${a.status}" title="${esc(a.status === 'err' ? a.error : a.path || 'Uploading…')}">${a.thumb ? `<img src="${a.thumb}" alt="">` : '<span class="att-ico">📄</span>'}<span class="att-n">${esc(a.name)}</span>${a.status === 'up' ? '<span class="spinner"></span>' : a.status === 'err' ? '<b>!</b>' : ''}<button type="button" data-rm="${a.id}" aria-label="Remove">×</button></span>`).join(''));
+  renderAsk(); renderSendState();
   for (const b of el.querySelectorAll('[data-rm]')) b.onclick = () => { const i = attList().findIndex((x) => x.id === Number(b.dataset.rm)); if (i >= 0) { const [a] = attList().splice(i, 1); if (a.thumb) URL.revokeObjectURL(a.thumb); } renderAttach(); };
 }
 /** For submit(): the text to append, or null if something is still uploading. */

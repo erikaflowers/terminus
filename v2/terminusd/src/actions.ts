@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { TMUX } from './scan.ts';
-import { chrome, capture, type Chrome } from './screen.ts';
+import { chrome, capture, sidePanel, type Chrome } from './screen.ts';
 
 const CREW_DIR = process.env.TERMINUS_CREW_DIR ?? join(homedir(), 'claude projects', 'Matilda');
 // What `launch` runs in the new pane (dotfiles zsh/common.zsh). `clauded` is an alias in her interactive zsh.
@@ -76,6 +76,17 @@ export function sendKey(pane: string, key: string) {
   tmux(['send-keys', '-t', pane, key]);
 }
 
+/** The tmux window's size, for making it tall for a moment (aside.ts). fixed = it was set by hand; keep it so. */
+export function windowSize(pane: string) {
+  const [cols, rows] = tmux(['display-message', '-p', '-t', pane, '#{window_width} #{window_height}']).trim().split(' ').map(Number);
+  return { cols, rows, fixed: tmux(['show-options', '-wv', '-t', pane, 'window-size']).trim() };
+}
+export function resizeWindow(pane: string, to: { cols: number; rows: number; fixed: string }, restore = false) {
+  tmux(['resize-window', '-t', pane, '-x', String(to.cols), '-y', String(to.rows)]);
+  // resize-window pins the size; un-pin it so the window follows whoever attaches, as before.
+  if (restore) tmux(to.fixed ? ['set-option', '-w', '-t', pane, 'window-size', to.fixed] : ['set-option', '-wu', '-t', pane, 'window-size']);
+}
+
 /** The Terminal drawer: a short run of keystrokes, typed as-is (no Enter added). */
 export function sendRaw(pane: string, keys: { k?: string; t?: string }[]) {
   if (!Array.isArray(keys) || keys.length > 200) throw new Error('bad keys');
@@ -90,7 +101,9 @@ export function sendRaw(pane: string, keys: { k?: string; t?: string }[]) {
 /** The bottom of the pane, for showing a permission or choice prompt. Not stored. */
 export function promptLines(pane: string): string[] {
   if (!/^%\d+$/.test(pane)) return [];
-  const txt = tmux(['capture-pane', '-p', '-t', pane, '-S', '-30']);
+  const screen = capture(pane) ?? [], side = sidePanel(screen);
+  // A docked side panel would put its text in the middle of the question: use the screen without it.
+  const txt = side ? side.left.join('\n') : tmux(['capture-pane', '-p', '-t', pane, '-S', '-30']);
   const lines = txt.replace(/\s+$/, '').split('\n');
   // Start at the question line if we can find it.
   // Start at the agent's last bullet (⏺) or the prompt box's top rule, whichever is later.

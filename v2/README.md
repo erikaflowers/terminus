@@ -81,6 +81,10 @@ The host service. It finds every tmux pane and Claude Code session on the host, 
 Gap list (what Terminus 1 and Claude Code do that this doesn't yet): `docs/gap-sweep-2026-12-10.md`.
 
 Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place that knows the transcript format), `src/access.ts` (device allowlist), `src/server.ts` (HTTP), `src/prefs.ts` (skin choice), `src/pad.ts` (scratchpad), `src/hopper.ts` (the hopper), `web/` (plain HTML/CSS/JS; `skins.css` for the looks).
+- **Chats on the device (`web/cache.js`):** the last 600 entries of every open chat, plus the agent list, are kept in the browser's (or the Mac app's) IndexedDB, so switching agents draws at once on a slow link. Then only entries after the last known number are fetched, and "Updating conversation…" shows until the copy matches. Other chats are topped up in the background when the host reports a higher number (`seq` in `/api/host`, `?lite=1` on a session). `epoch` is the database's id: if it changes, copies are thrown away. Closed chats are removed from the device. On-screen questions and the Factory are never kept. To clear it by hand: remove site data for the Terminus address.
+- **Less to download:** JSON and text are gzipped, and the app's own files carry an ETag (a reload fetches only what changed). `?lag=700` in the address fakes a slow link.
+- **Side questions (`web/aside.js`, `src/aside.ts`, `POST …/btw`):** while an agent works, the box is yellow and Send asks a `/btw` question. terminusd types it, reads the answer off the screen, closes the panel and stores question and answer in the chat (kind `aside`; Claude Code itself saves neither). To read a long answer it makes the tmux window taller for a moment. The pills switch to a real message (also ⌘↩) or run a command that answers at once. A draft begun while the agent was idle stays a message.
+- **Relic boards (`web/board.js`, `src/relic.ts`):** the ▦ button opens a board beside the chat and the agent is told which one. See `docs/relic-integration.md`. `TERMINUS_RELIC` sets Relic's address.
 
 ## app (Terminus 2.app, the desktop shell)
 

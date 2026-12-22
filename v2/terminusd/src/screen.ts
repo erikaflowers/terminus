@@ -20,6 +20,35 @@ export function capture(pane: string, ansi = false): string[] | null {
   return r.stdout.replace(/\x1b\]8;[^\x07\x1b]*(?:\x07|\x1b\\)/g, '').replace(/\n$/, '').split('\n');
 }
 
+// Characters that take two columns. Enough to find a column on a line that has emoji or CJK in it.
+const WIDE = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60]|\p{Emoji_Presentation}/u;
+function atColumn(l: string, col: number): number {
+  let x = 0, i = 0;
+  for (const ch of l) { if (x >= col) break; x += WIDE.test(ch) ? 2 : ch === '\ufe0f' || ch === '\u200d' ? 0 : 1; i += ch.length; }
+  if (l[i] === '│') return i;
+  for (const d of [1, -1, 2, -2]) if (l[i + d] === '│') return i + d;
+  return -1;
+}
+/**
+ * On a wide terminal Claude Code can dock a panel on the right (/btw, /diff). Its first line ends in ✕ and a
+ * vertical rule runs down its left side. Returns the lines without it, and the panel's own lines.
+ */
+export function sidePanel(lines: string[]): { left: string[]; right: string[]; width: number } | null {
+  const top = lines.findIndex((l) => l.trim());
+  const head = lines[top]?.replace(/\s+$/, '') ?? '';
+  if (!/│.*✕$/.test(head)) return null;
+  const at = head.lastIndexOf('│');
+  let col = 0; for (const ch of head.slice(0, at)) col += WIDE.test(ch) ? 2 : 1;
+  const left: string[] = [], right: string[] = [];
+  let miss = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const k = i < top ? -1 : atColumn(lines[i], col);
+    if (k < 0) { left.push(lines[i]); if (i >= top && ++miss && right.length) { left.push(...lines.slice(i + 1)); break; } continue; }
+    left.push(lines[i].slice(0, k)); right.push(lines[i].slice(k + 1).replace(/^ /, ''));
+  }
+  return right.length > 5 ? { left, right, width: head.length - at - 1 } : null;
+}
+
 export interface Chrome {
   input: { present: boolean; text: string; shell: boolean; suggestion?: string };
   mode?: { id: string; label: string };    // bypass | auto | manual | acceptEdits | plan | default
@@ -52,7 +81,7 @@ function undim(ansiLine: string): { typed: string; dim: string } {
 }
 
 export function parseChrome(lines: string[], ansi?: string[]): Chrome {
-  const L = lines.map((l) => l.replace(/\s+$/, ''));
+  const L = (sidePanel(lines)?.left ?? lines).map((l) => l.replace(/\s+$/, ''));
   let last = L.length - 1;
   while (last > 0 && !L[last].trim()) last--;
   // The input box sits between the last two full-width rules.

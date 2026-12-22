@@ -10,6 +10,7 @@ const Hop = { open: false, project: null, name: null, data: null, v: '', busy: f
 function openHopper(project, name) {
   if (!project) return;
   if (typeof Doc !== 'undefined' && Doc.path) closePane();
+  if (typeof leaveBoard === 'function') leaveBoard();
   Object.assign(Hop, { open: true, project, name: name || project, data: null, v: '', editing: null });
   $('shell').classList.add('doc-open');
   const pane = $('docpane');

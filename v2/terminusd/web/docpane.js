@@ -9,6 +9,7 @@ const Doc = { dir: null, path: null, data: null, mode: 'view', dirty: false, tex
 
 function openPane(dir, path, line) {
   if (Doc.dirty) saveDoc(true);
+  if (typeof leaveBoard === 'function') leaveBoard();
   if (typeof Hop !== 'undefined' && Hop.open) { Hop.open = false; $('docpane').classList.remove('hop'); }
   Object.assign(Doc, { dir, path, data: null, mode: 'view', dirty: false, text: '', base: '', conflict: null, line: Number(line) || 0, saved: null });
   $('shell').classList.add('doc-open');
@@ -118,7 +119,7 @@ async function reportViewing() {
   if (Doc.sid && Doc.sid !== sid) api(`api/session/${Doc.sid}/viewing`, {}).catch(() => {});
   Doc.sid = sid;
   if (!sid) return;
-  api(`api/session/${sid}/viewing`, Doc.path ? { dir: Doc.dir, path: Doc.path, editing: Doc.mode === 'edit', saved: Doc.saved } : {}).catch(() => {});
+  api(`api/session/${sid}/viewing`, Doc.path ? { dir: Doc.dir, path: Doc.path, editing: Doc.mode === 'edit', saved: Doc.saved } : typeof Board !== 'undefined' && Board.cur ? { board: Board.cur.id } : {}).catch(() => {});
 }
 
 setInterval(() => { if (Doc.path && !document.hidden) loadDoc(true); }, 3000);

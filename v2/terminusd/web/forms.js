@@ -89,7 +89,7 @@ function bindForm(box, sid, ask, lines) {
 
 /** Has the dialog for `pid` gone (answered, dismissed) according to the latest poll? */
 function formGone(sid, pid) {
-  if (convo?.id === sid && convo.loaded) return convo.session?.state !== 'waiting' || convo.ask?.id !== pid;
+  if (convo?.id === sid && convo.synced) return convo.session?.state !== 'waiting' || convo.ask?.id !== pid;
   const d = fx?.decisions.find((x) => x.id === sid && x.kind === 'prompt');
   if (fx) return !d || d.ask?.id !== pid;
   return false;

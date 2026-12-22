@@ -3,7 +3,11 @@
 // :7840/terminus (doctrine §9c).
 
 import { execFile } from 'node:child_process';
+import * as relic from './relic.ts';
+import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import * as archive from './archive.ts';
+import { asides, askAside } from './aside.ts';
 import { backfill, canResume, chatKeyOf, checkWaking, follow, offlineChats, offlineRow, waking } from './chats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
@@ -70,10 +74,11 @@ async function projectNamed(q: string): Promise<string | null> {
 }
 
 // The file Allison has open beside a chat (the document pane heartbeats every minute while it's open).
-const viewing = new Map<string, { dir: string; path: string; editing: boolean; saved?: string; at: number }>();
+const viewing = new Map<string, { dir: string; path: string; editing: boolean; saved?: string; board?: relic.Board; at: number }>();
 function viewingNote(s: ClaudeSession): string {
   const w = viewing.get(chatKey(s));
   if (!w || Date.now() - w.at > 3 * 60000) return '';
+  if (w.board) return relic.boardNote(w.board, s.agent);
   const where = `${w.dir.replace(homedir(), '~')}/${w.path}`;
   return `Terminus document pane: Allison has ${where} open beside this chat${w.editing ? ', in edit mode' : ''}${w.saved ? ` (she last saved her own edits at ${w.saved})` : ''}. "This doc" or "the file" means it. If you change the file she sees your edit live; re-read it before editing, since she may have changed it.`;
 }
@@ -234,14 +239,17 @@ function summary(s: ClaudeSession) {
 }
 
 function send(res: ServerResponse, code: number, body: string | Buffer, type = 'application/json; charset=utf-8') {
-  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' });
+  const h: Record<string, string> = { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+  // Away from the house every byte counts: a chat is about a quarter of its size compressed.
+  if (body.length > 1200 && /^text|json/.test(type) && /\bgzip\b/.test(String(res.req.headers['accept-encoding'] ?? ''))) { body = gzipSync(body, { level: 5 }); h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; }
+  res.writeHead(code, h);
   res.end(body);
 }
 const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, JSON.stringify(obj));
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/aside.js': 'aside.js', '/cache.js': 'cache.js', '/board.js': 'board.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
@@ -268,7 +276,16 @@ function handle(req: IncomingMessage, res: ServerResponse) {
 
   if (STATIC[path]) {
     const f = STATIC[path];
-    try { return send(res, 200, readFileSync(join(WEB, f)), TYPES[f.split('.').pop()!]); }
+    try {
+      // Always checked with the host, but sent only when it changed. A reload still gets the newest UI.
+      const buf = readFileSync(join(WEB, f)), tag = `"${createHash('sha1').update(buf).digest('hex').slice(0, 16)}"`;
+      const gz = buf.length > 1200 && !f.endsWith('.woff2') && /\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''));
+      const h: Record<string, string> = { 'Content-Type': TYPES[f.split('.').pop()!], 'Cache-Control': 'no-cache', ETag: tag, Vary: 'Accept-Encoding', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
+      if (req.headers['if-none-match'] === tag) { res.writeHead(304, h); return res.end(); }
+      if (gz) h['Content-Encoding'] = 'gzip';
+      res.writeHead(200, h);
+      return res.end(gz ? gzipSync(buf, { level: 6 }) : buf);
+    }
     catch { return send(res, 404, 'not found', 'text/plain'); }
   }
 
@@ -279,15 +296,18 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=3600', 'X-Content-Type-Options': 'nosniff' });
     return res.end(b);
   }
+  if (path === '/api/relic/boards' && req.method === 'GET') {
+    return void relic.boards().then((boards) => json(res, { boards }), (e) => json(res, { error: e.message }, 502));
+  }
   if (path === '/api/host') {
     return json(res, {
       host: HOST, scannedAt, providers: providerStatus, portraits: portraitKeys(),
       sessions: sessions.map((s) => {
-        const x: any = summary(s);
+        const x: any = { ...summary(s), seq: archive.span(chatKeyOf(s)).last };
         if (s.waiting && s.paneId) { try { x.prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
         return x;
       }),
-      ...(({ open, closed }) => ({ offline: open, closed }))(offlineLists()),
+      ...(({ open, closed }) => ({ offline: open.map((c) => ({ ...c, seq: archive.span(c.chat).last })), closed }))(offlineLists()),
       claude: { installed, ...claudeUpdate },
       panes: otherPanes.map((p) => ({ session: p.session, window: p.window, windowName: p.windowName, command: p.command, path: p.path, attached: p.attached })),
     });
@@ -304,15 +324,20 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     if (before) return json(res, { events: archive.before(key, before), first: archive.span(key).first });
     const t = s ? synced(s) : undefined;
     const { first, last } = archive.span(key);
-    const scroll = { first, seq: last, events: since > 0 ? archive.since(key, since) : archive.latest(key) };
+    const events = since > 0 ? archive.since(key, since) : archive.latest(key);
+    // behind: more is waiting than fits in one reply, so ask again.
+    const scroll = { chat: key, epoch: archive.EPOCH, first, seq: last, events, behind: events.length > 0 && events[events.length - 1].n < last };
+    const lite = url.searchParams.has('lite'); // just the words, for a device's copy
     if (!s) {
       const now = sessions.find((x) => chatKeyOf(x) === key);
       if (now) return json(res, { moved: now.id }); // restarted or /clear: same chat, new session id
+      if (lite) return json(res, scroll);
       const c = archive.getChat(key)!;
       const choice = repoChoice(asSession(c));
       const info = choice.dir ? repoInfo(choice.dir) : null;
       return json(res, { session: offlineRow(c), ...scroll, repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null, providers: providerStatus, meta: null, subagents: [], activity: [] });
     }
+    if (lite) return json(res, scroll);
     let prompt: string[] | undefined;
     if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
     const choice = repoChoice(s);
@@ -325,6 +350,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       chrome: ch,
       prompt,
       ask: s.waiting ? t?.meta.pending ?? null : null,
+      aside: asides.has(s.id) ? { q: asides.get(s.id)!.q, at: asides.get(s.id)!.at } : null,
       repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
       ...scroll,
@@ -545,15 +571,34 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
   try {
-    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|key|keys|mode|model|models|effort|answer|rewind|end|restart)$/);
+    const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|btw|key|keys|mode|model|models|effort|answer|rewind|end|restart)$/);
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
       // The Terminal still works while it restarts (to see or fix a stuck one); nothing else does.
       if (s.restarting && m[2] !== 'keys') return json(res, { error: `${s.agent} is restarting.`, code: 'restarting' }, 409);
-      if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question or prompt open. Answer it first (the buttons above the box), then send.` }, 409);
+      if ((m[2] === 'send' || m[2] === 'btw') && s.waiting) return json(res, { error: `${s.agent} has a question or prompt open. Answer it first (the buttons above the box), then send.` }, 409);
       const pane = s.paneId;
+      const side = asides.get(s.id);
+      if (m[2] === 'btw') {
+        // A side question. Answered in the background; the app sees it through the session poll, then in the chat.
+        const q = String(body.text ?? '').replace(/^\s*\/btw\b\s*/, '').trim();
+        if (!q) return json(res, { error: 'empty question' }, 400);
+        if (side) return json(res, { error: 'One side question at a time: the last one is still being answered.', code: 'aside' }, 409);
+        const ch = chrome(pane);
+        if (ch?.picker) return json(res, { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then ask.`, code: 'picker' }, 409);
+        if ((ch?.input.text || ch?.input.shell) && !body.clear) return json(res, { error: "The terminal's input box already has text in it.", code: 'box-has-text', boxText: redact(ch.input.text) }, 409);
+        const key = chatKeyOf(s), t1 = Date.now();
+        withPane(pane, () => askAside(pane, s.id, q, { clearLines: ch?.input.text ? ch.input.text.split('\n').length : 0, leaveShell: !!ch?.input.shell })).catch((e) => ({ error: String(e.message) })).then((r: any) => {
+          archive.aside(key, s.id, redact(q), { ...r, ...(r.answer ? { answer: redact(r.answer) } : {}) });
+          log(`side question -> ${s.agent} (${s.tmuxSession}): ${r.answer ? 'answered' : r.stopped ? 'stopped' : 'failed: ' + r.error} in ${Date.now() - t1} ms`);
+          broadcast('state', { at: scannedAt });
+        });
+        return json(res, { ok: true, chrome: null });
+      }
+      // Esc, or anything else that needs the keyboard now, ends a side question first.
+      if (side && (m[2] === 'key' || m[2] === 'keys' || m[2] === 'end')) { side.cancel = true; if (m[2] === 'key' && body.aside) return json(res, { ok: true }); }
       // Everything below types into the pane, so it runs one at a time per pane (actions.ts withPane).
       const t0 = Date.now();
       const out: any = await withPane(pane, async () => {
@@ -710,10 +755,21 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     if (vw) {
       const s = sessions.find((x) => x.id === vw[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
+      if (body.board) {
+        try { const b = await relic.board(String(body.board)); if (b) viewing.set(chatKey(s), { dir: '', path: '', editing: false, board: b, at: Date.now() }); }
+        catch (e: any) { return json(res, { error: e.message }, 502); }
+        return json(res, { ok: true });
+      }
       const dir = body.path ? projectDirOf(String(body.dir ?? '')) : null;
       if (body.path && dir) viewing.set(chatKey(s), { dir, path: String(body.path).slice(0, 400), editing: !!body.editing, saved: body.saved ? String(body.saved) : undefined, at: Date.now() });
       else viewing.delete(chatKey(s));
       return json(res, { ok: true });
+    }
+    if (path === '/api/relic/boards') {
+      const name = String(body.name ?? '').trim().slice(0, 120);
+      if (!name) return json(res, { error: 'name the board' }, 400);
+      try { const b = await relic.newBoard(name); log(`relic board made: ${b.id}`); return json(res, { board: b }); }
+      catch (e: any) { return json(res, { error: e.message }, 502); }
     }
     if (path === '/api/hopper') {
       const p = body.project;

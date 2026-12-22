@@ -35,6 +35,11 @@ db.exec(`
 `);
 for (const f of [DB_FILE, DB_FILE + '-wal', DB_FILE + '-shm']) { try { chmodSync(f, 0o600); } catch { /* not there yet */ } }
 
+// A random id for this database. Devices keep copies of chats; if the id changes, their copies are void.
+let uv = Number((db.prepare('PRAGMA user_version').get() as any).user_version);
+if (!uv) { uv = 1 + Math.floor(Math.random() * 2 ** 30); db.exec(`PRAGMA user_version = ${uv}`); }
+export const EPOCH = uv.toString(36);
+
 export interface Chat {
   key: string; tmux: string | null; cwd: string; agent: string; agent_key: string; grp: string;
   sid: string | null; pid: number | null; version: string | null; live: number; seen_at: string | null; ended_at: string | null; closed: number; summary: string | null;
@@ -80,6 +85,12 @@ export function store(chat: string, sid: string, evs: { eid: string; ev: any }[]
 /** The bars across a chat: a session started, ended or was restarted. */
 export function mark(chat: string, sid: string, what: 'ended' | 'started' | 'resumed' | 'restarted', t: string, more: { version?: string; from?: string; fresh?: boolean } = {}, id = `${sid}:${t}`) {
   store(chat, sid, [{ eid: `${what}:${id}`, ev: { t, kind: 'session', what, ...more } }]);
+}
+
+/** A side question and its answer: Claude Code keeps no record of these, so this is the only one. */
+export function aside(chat: string, sid: string, q: string, a: { answer?: string; stopped?: boolean; error?: string }) {
+  const t = new Date().toISOString();
+  store(chat, sid, [{ eid: `aside:${sid}:${t}`, ev: { t, kind: 'aside', q, ...a } }]);
 }
 
 const toEv = (r: any): Ev & { sid: string } => ({ ...JSON.parse(r.body), n: r.seq, t: r.t ?? '', kind: r.kind, sid: r.sid });

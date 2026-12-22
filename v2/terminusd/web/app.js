@@ -168,7 +168,7 @@ function route() {
   if (current) buildConvoShell(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else if (view === 'factory') { renderFactory(); fxLastPoll = Date.now(); loadFactory(); } else renderHome();
   renderNav();
   renderInspector();
-  if (current) loadConvo();
+  if (current) { openCached(convo); loadConvo(); }
 }
 window.addEventListener('hashchange', route);
 Act.listeners.add(() => { if (convo) { renderStatus(); renderPrompt(); renderPending(); } if (view === 'map' && host) renderHome(); if (view === 'factory' && fx) { renderQueue(); renderDials(); } });
@@ -206,30 +206,43 @@ async function loadHost() {
     const h = await api('api/host');
     if (t0 < (Act.lastWrite || 0) && host) { hostBusy = false; lastHostPoll = 0; return; } // stale picture; ask again
     host = h;
-    setOnline(true);
+    setOnline(true); saveHost(h);
     if (!loadHost.swept) { loadHost.swept = true; Drafts.sweep(new Set(everyChat().map((s) => s.id))); }
     providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
-    renderNav();
+    renderNav(); warmCache();
     if (view === 'map') { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
   } catch (e) { $('host').textContent = 'host unreachable'; if (!e.status) setOnline(false); }
   finally { hostBusy = false; }
 }
 
-let convoBusy = false;
+/** Draw the copy saved on this device, if there is one. loadConvo then fetches only what's newer. */
+function openCached(c) {
+  const row = everyChat().find((x) => x.id === c.id), r = cachedChat(c.id, row?.chat);
+  if (!r) return;
+  c.chat = r.chat; c.epoch = r.epoch; c.session = row || r.session; c.savedAt = r.saved;
+  c.status = r.status || null; c.repo = r.repo || null; c.meta = r.meta || null;
+  c.first = r.first; c.oldest = r.events[0].n; c.seq = r.events[r.events.length - 1].n; c.loaded = true;
+  appendEvents(r.events, true);
+  fillUp(); toBottom();
+  renderTop(); renderInspector(); renderStatus(); renderSync();
+}
+
 async function loadConvo() {
-  if (!current || convoBusy) return;
   const c = convo;
-  convoBusy = true;
+  if (!current || !c || c.busy) return; // per chat: a slow reply for the last one mustn't hold up this one
+  c.busy = true;
   try {
     const t0 = performance.now();
     const d = await api(`api/session/${c.id}?since=${c.seq}`);
     if (convo !== c) return;
     if (d.moved) { adoptSession(c, d.moved); return; }
+    if (c.epoch && d.epoch !== c.epoch) { dropCache(c.chat); route(); return; } // the host's history was replaced: start over
+    c.epoch = d.epoch; c.chat = d.chat;
     // A read that left before an action landed shows the world before it: keep its new messages, but
     // not its picture of the mode, prompt or state, or controls would flick back to the old value.
     const stale = t0 < (Act.lastWrite || 0);
-    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; c.ask = d.ask || null; }
+    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; c.ask = d.ask || null; c.aside = d.aside || null; }
     c.meta = d.meta; c.repo = d.repo || null; providers = d.providers || providers;
     if (d.status) c.status = d.status; else if (d.session.state === 'offline') c.status = null;
     setOnline(true);
@@ -241,15 +254,17 @@ async function loadConvo() {
     c.seq = fresh.length ? fresh[fresh.length - 1].n : Math.max(c.seq, d.events.length ? 0 : d.seq);
     c.first = d.first;
     const opening = !c.loaded;
-    c.loaded = true;
+    c.loaded = true; c.synced = !d.behind;
+    cacheMerge(d.chat, d, { session: d.session, status: c.status, repo: c.repo, meta: c.meta });
+    if (d.behind) setTimeout(loadConvo, 0);
     const low = opening || atBottom();
     paintBars(); if (opening) fillUp();
     if (low) toBottom(); // the bar's buttons add height
-    renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus(); refreshWork();
+    renderTop(); renderInspector(); renderPrompt(); renderPending(); renderStatus(); refreshWork(); renderSync();
   } catch (e) {
     if (!e.status) setOnline(false);
     if (e.status === 404 && convo === c && !c.loaded && (c.misses = (c.misses || 0) + 1) > 5) $('chat').innerHTML = '<p class="empty">This chat isn\'t on the host.</p>';
-  } finally { convoBusy = false; }
+  } finally { c.busy = false; }
 }
 /** The agent restarted or cleared: same chat, new Claude Code session. Carry on in place, nothing on screen goes away. */
 function adoptSession(c, id) {
@@ -523,6 +538,7 @@ function buildConvoShell() {
   if (s) { convo.session = s; renderTop(); }
   $('center').innerHTML = `
     <div class="convo">
+      <div class="syncbar" id="syncbar" hidden></div>
       <div class="scroll" id="scroll"><div class="chat" id="chat"><p class="empty" id="loading">Loading conversation…</p></div></div>
       <button class="jump" id="jump" hidden>↓ New messages</button>
       ${composerHTML(s)}
@@ -549,7 +565,10 @@ async function submit(clear) {
   // is on, and Enter in its /model menu saves the default for every new session.
   const own = { '/restart': openRestartMenu, '/model': openModelMenu }[text.trim()];
   if (own) { ta.value = ''; Drafts.set(convo.id, ''); autosize(); return own($('statusbar').querySelector('[data-act=model]') || $('send')); }
+  const how = sendMode();
+  if (how === 'side') return askSide(typed, clear);
   const c = convo;
+  if (c.keepOnce) c.sendAs = c.keepOnce = null;
   saveDraftNow(); closePalette();
   // The "sent" note goes up before the request: on a slow link the message can show up in the
   // conversation before the request returns, and the note has to be there to match it.
@@ -569,8 +588,6 @@ async function submit(clear) {
     pend && (pend.at = Date.now()); // the "hasn't shown up yet" clock starts once it's typed
     renderPending(); toBottom(true);
     setTimeout(loadConvo, 400);
-    // /btw answers appear in an overlay on the terminal only, never in the conversation.
-    if (/^\s*\/btw\b/.test(text)) { openTerm(false); flash('/btw answers show only in the Terminal panel, so it is open.', true); }
   } catch (e) { if (pend) { c.pending = c.pending.filter((p) => p !== pend); renderPending(); } onSendError(e, text, (cl) => submit(cl)); }
   finally { renderSendState(); ta.focus(); }
 }
@@ -751,6 +768,7 @@ function eventNode(e) {
   else if (e.kind === 'assistant') { d.className = 'msg-assistant'; d.innerHTML = md(e.text); }
   else if (e.kind === 'command') { d.className = 'marker' + (e.out ? ' has-out' : ''); d.innerHTML = `<b>${esc('/' + e.text.replace(/^\//, ''))}</b>${e.out ? `<div class="cmd-out">${esc(e.out.replace(/`([^`\n]+)`/g, '$1'))}</div>` : ''}`; }
   else if (e.kind === 'session') return sessionBar(e);
+  else if (e.kind === 'aside') return asideNode(e);
   else if (e.kind === 'compact') { d.className = 'divider'; d.textContent = e.text; }
   else return null;
   return d;
@@ -928,13 +946,15 @@ function renderTop() {
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
     <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
+    <button class="icon-btn" id="tog-board" aria-label="Board" title="A Relic board beside this chat">▦</button>
     <button class="icon-btn" id="tog-insp" aria-label="Inspector" title="Inspector">☰</button>`;
+  $('tog-board').onclick = () => (Board.open ? closeBoard() : openBoards());
   $('tog-insp').onclick = () => {
     if (matchMedia('(max-width: 1180px)').matches) $('shell').classList.toggle('show-inspector');
     else { showInspector = !showInspector; $('shell').classList.toggle('no-inspector', !showInspector); }
   };
   renderSendState();
-  const ta = $('msg'); if (ta) ta.placeholder = s.state === 'offline' ? `${s.agent} is offline` : `Message ${s.agent}…`;
+  const ta = $('msg'); if (ta) renderAsk();
 }
 
 /** Claude Code on this host: installed version, update check, and which agents still run an older one. */
@@ -1388,8 +1408,12 @@ function openSkins(btn) {
 }
 $('skin-btn').onclick = (e) => { e.stopPropagation(); if (popoverFor === 'skins') closePopover(); else openSkins(e.currentTarget); };
 
-route();
-loadHost();
+// Start from the copy on this device (a few ms), then the host.
+Promise.race([Cache.ready, new Promise((r) => setTimeout(r, 500))]).then(() => {
+  if (!host && Cache.host) { host = { ...Cache.host, saved: true }; providers = host.providers || providers; $('host').textContent = host.host + ' · updating…'; }
+  route();
+  loadHost();
+});
 loadSkin();
 startFeed();
 let lastHostPoll = 0;
