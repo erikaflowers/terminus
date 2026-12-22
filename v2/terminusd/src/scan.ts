@@ -7,6 +7,7 @@ import { readdirSync, readFileSync, readlinkSync, existsSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { join, basename } from 'node:path';
 import { homedir } from 'node:os';
+import { chrome } from './screen.ts';
 
 const HOME = homedir();
 const SESSIONS_DIR = join(HOME, '.claude', 'sessions');
@@ -94,7 +95,9 @@ const WAIT_RE = /(Do you want to |Would you like to |❯ 1\. |Enter to select|Es
 function waitingOnHuman(paneId?: string): boolean {
   if (!paneId) return false;
   const txt = sh(TMUX, ['capture-pane', '-p', '-t', paneId, '-S', '-20']);
-  return WAIT_RE.test(txt);
+  if (!WAIT_RE.test(txt)) return false;
+  // A numbered list in the agent's own reply looks the same. While the input box is on screen, nothing is being asked.
+  return !chrome(paneId)?.input.present;
 }
 
 function yesNoOnScreen(paneId?: string): boolean {
