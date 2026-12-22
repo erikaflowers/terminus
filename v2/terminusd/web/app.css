@@ -945,3 +945,4 @@ html[data-skin] .shellpane :is(.btn.sm, .icon-btn.sm):hover { background: var(--
   .sh-size, .sh-grip { display: none; }
   .sh-keys { display: flex; padding-bottom: max(6px, env(safe-area-inset-bottom)); }
 }
+.sh-screen .xterm-viewport, .sh-screen .xterm-scrollable-element { background-color: var(--term-bg) !important; } /* the strip under the last row */

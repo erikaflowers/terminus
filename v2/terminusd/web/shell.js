@@ -274,11 +274,11 @@ async function shEnd() {
 }
 
 // ── Wiring ────────────────────────────────────────────────────────────────────
-$('go-shell').onclick = toggleShell;
+document.getElementById('go-shell').onclick = toggleShell; // this file loads before app.js, so no $() yet
 addEventListener('keydown', (e) => { if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'Backquote') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) toggleShell(); } }, true);
 // Opening a document or the inspector while the terminal fills the column makes room for it; her choice comes back after.
 {
-  const s = $('shell'), top = () => (s.classList.contains('doc-open') ? 'doc' : s.classList.contains('no-inspector') ? '' : 'insp');
+  const s = document.getElementById('shell'), top = () => (s.classList.contains('doc-open') ? 'doc' : s.classList.contains('no-inspector') ? '' : 'insp');
   let was = top();
   new MutationObserver(() => { const now = top(); if (now === was) return; const had = was; was = now; if (Sh.open && Sh.full) shLayout(!(now === 'doc' || (now === 'insp' && !had))); }).observe(s, { attributes: true, attributeFilter: ['class'] });
 }
