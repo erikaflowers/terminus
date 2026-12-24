@@ -74,19 +74,32 @@ async function projectNamed(q: string): Promise<string | null> {
 }
 
 // The file Allison has open beside a chat (the document pane heartbeats every minute while it's open).
-const viewing = new Map<string, { dir: string; path: string; editing: boolean; saved?: string; board?: relic.Board; at: number }>();
-function viewingNote(s: ClaudeSession): string {
+const viewing = new Map<string, { dir: string; path: string; editing: boolean; saved?: string; board?: relic.Board; selected?: string[]; at: number }>();
+// What each chat's agent was last told about its board, to say what changed since. Told in full again when
+// the board changed, or when the agent may have forgotten (a new session, or its context was compacted).
+const boardTold = new Map<string, { seen: Seen; sid: string; compactedAt?: string }>();
+async function boardOutline(s: ClaudeSession, b: relic.Board, selected?: string[]): Promise<string> {
+  try {
+    const { seq, objects } = await relic.contents(b.id);
+    const key = chatKey(s), told = boardTold.get(key), compactedAt = transcripts.get(s.id)?.meta.compactedAt;
+    const knows = !!told && told.sid === s.id && told.compactedAt === compactedAt && told.seen.board === b.id;
+    const r = outline(b, seq, objects, { agent: s.agent, selected, seen: knows ? told.seen : undefined, full: !knows, docs: relic.RELIC_DOCS });
+    boardTold.set(key, { seen: r.seen, sid: s.id, compactedAt });
+    return r.text;
+  } catch { return relic.boardNote(b, s.agent); }
+}
+async function viewingNote(s: ClaudeSession): Promise<string> {
   const w = viewing.get(chatKey(s));
   if (!w || Date.now() - w.at > 3 * 60000) return '';
-  if (w.board) return relic.boardNote(w.board, s.agent);
+  if (w.board) return boardOutline(s, w.board, w.selected);
   const where = `${w.dir.replace(homedir(), '~')}/${w.path}`;
   return `Terminus document pane: Allison has ${where} open beside this chat${w.editing ? ', in edit mode' : ''}${w.saved ? ` (she last saved her own edits at ${w.saved})` : ''}. "This doc" or "the file" means it. If you change the file she sees your edit live; re-read it before editing, since she may have changed it.`;
 }
 
 /** What the agent is told with each prompt: the locked focus (nothing on Auto) and any open document. */
-function focusNote(s: ClaudeSession): string {
-  const v = viewingNote(s);
+async function focusNote(s: ClaudeSession): Promise<string> {
   const f = lockNote(s);
+  const v = await viewingNote(s);
   return [f, v].filter(Boolean).join('\n');
 }
 function lockNote(s: ClaudeSession): string {
@@ -113,6 +126,7 @@ const base = (d?: string) => (d ? d.split('/').pop() : undefined);
 import { check } from './access.ts';
 import { wake, restartSession, readModels, sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
+import { outline, type Seen } from './outline.ts';
 import { readStatus } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
 import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
@@ -376,7 +390,12 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   if (path === '/api/focus') {
     const sid = url.searchParams.get('sid'), pane = url.searchParams.get('pane');
     const s = sessions.find((x) => (sid && x.id === sid)) ?? sessions.find((x) => pane && x.paneId === pane);
-    if (url.searchParams.has('hook')) return send(res, 200, s && who.who === 'local' ? focusNote(s) : '', 'text/plain; charset=utf-8');
+    if (url.searchParams.has('hook')) {
+      const say = (t: string) => send(res, 200, t, 'text/plain; charset=utf-8');
+      if (!s || who.who !== 'local') return say('');
+      focusNote(s).then(say, (e) => { console.error('focus note', e); say(''); });
+      return;
+    }
     if (!s) return json(res, { error: 'no such session' }, 404);
     const c = repoChoice(s); const info = c.dir ? repoInfo(c.dir) : null;
     return json(res, { agent: s.agent, chat: chatKey(s), locked: c.pinned, since: c.since, by: c.by, name: base(c.dir) ?? null, dir: c.dir ?? null, project: info?.project ?? null });
@@ -761,7 +780,8 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const s = sessions.find((x) => x.id === vw[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (body.board) {
-        try { const b = await relic.board(String(body.board)); if (b) viewing.set(chatKey(s), { dir: '', path: '', editing: false, board: b, at: Date.now() }); }
+        const selected = Array.isArray(body.selected) ? body.selected.slice(0, 500).map(String).filter((r: string) => /^[a-z0-9]{1,16}$/.test(r)) : [];
+        try { const b = await relic.board(String(body.board)); if (b) viewing.set(chatKey(s), { dir: '', path: '', editing: false, board: b, selected, at: Date.now() }); }
         catch (e: any) { return json(res, { error: e.message }, 502); }
         return json(res, { ok: true });
       }

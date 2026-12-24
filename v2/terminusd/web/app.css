@@ -740,6 +740,9 @@ details.past summary { cursor: pointer; font-size: 13px; color: var(--text-secon
 .topnav .avatar.photo { width: 44px; height: 44px; }
 .path-link code, a.path-link { text-decoration: underline dotted; text-underline-offset: 3px; }
 a > code { color: inherit; }
+/* A link to something on a Relic board: looks like the note it points at. */
+a.board-link { background: #fcfe7d; color: #1a1a1a !important; padding: 0 5px; border-radius: 2px; text-decoration: none; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+a.board-link:hover { text-decoration: underline; }
 .files .entry.hl { background: var(--accent-bg); outline: 1px solid var(--accent-line); }
 
 /* ── Document pane: a project file beside the chat (docpane.js) ──────────── */

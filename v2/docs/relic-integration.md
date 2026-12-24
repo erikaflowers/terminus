@@ -8,7 +8,10 @@ For the sprint with Allison, Heavy (Relic) and Renner (Terminus). Written 2026-1
 
 - **Board pane** (`web/board.js`): the ▦ button in a chat's header opens a board beside the chat, in the document pane's place. Pick a board, make one, or go back to the last one used in that chat. It is Relic's own page in a frame.
 - **Board list** (`src/relic.ts`): terminusd asks relicd, because Relic refuses calls from other sites' pages. It uses `http://127.0.0.1:5198`; `TERMINUS_RELIC` changes that. The pane and the agents use the public address Relic puts on each board.
-- **The agent knows:** while a board is open, each prompt to that chat carries a line naming the board, its API address and the header to send. "The board" means that one.
+- **The agent knows (`src/outline.ts`):** while a board is open, each prompt to that chat carries the board as text: every object with its color, words and place (areas, then columns), the arrows, what she has selected, and what changed since the agent's last prompt. It is sent whole when something changed or the agent may have forgotten (new session, compacted), kept under about 8,000 characters, and says how to read the rest. If Relic doesn't answer in 0.7 s, only the board's name and address are sent.
+- **Selection:** Relic's page posts `{relic: 1, type: 'selection', board, seq, refs}` to this page when it is embedded. The pane's title shows "2 selected". Only refs are passed on, and nothing is stored.
+- **Links to objects:** an agent links a sticky as `[words](<board address>#o=<ref>)`. In a chat it looks like a yellow note, and a click opens the pane there.
+- **Agents write only when she asks,** under their own name, and don't change her words. (Proposed to her 2026-12-24, not yet confirmed.)
 
 Tested against a separate relicd with throwaway boards. An agent given only that line read the board, added a frame with three stickies, and they appeared in the pane.
 
@@ -27,8 +30,7 @@ The questions and proposals below are parked until Allison picks them up.
 
 | # | What | Why |
 |---|---|---|
-| 2 | Tell the parent page what is selected: `postMessage({relic: 1, board, name, selection: [refs]}, <allowed origin>)` when the selection or name changes | "These three" in the chat can then mean the stickies she has selected. Terminus would add the refs to the agent's line |
-| 3 | A plain-text outline of a board (`GET /boards/<id>/outline`): areas, columns and connections in reading order | Agents get JSON today. An outline is cheaper to read, and Relic's column-first order is already decided |
+| 3 | A plain-text outline of a board (`GET /boards/<id>/outline`), like the one Terminus makes now | Agents outside Terminus need it too, and then the reading order lives in one place |
 | 4 | A picture of a board or a selection (PNG) | Layout and grouping are hard to judge from coordinates |
 | 5 | Crew access: a small CLI or MCP server over the same API | Agents outside Terminus need boards too. Needs Allison's Go to register |
 
@@ -42,5 +44,5 @@ The questions and proposals below are parked until Allison picks them up.
 ## First sprint, in order
 
 1. Done: the address and the service.
-2. Embedded mode: done. Next, Heavy: the selection message. Renner: put the selection in the agent's line.
+2. Embedded mode, the board as text and links to stickies: done. Heavy: the selection message and an Area button. Renner: put the selection in the agent's line.
 3. One real working session on a board, with Allison and one agent. What gets in the way decides the rest.

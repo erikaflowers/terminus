@@ -24,6 +24,7 @@ export interface Meta {
   links: string[];          // URLs that came up in the conversation
   lastAt?: string;
   lastKind?: string;
+  compactedAt?: string;
   nowDoing?: string;
   model?: string;
   lastText?: string;        // the agent's latest words, for the table view
@@ -189,6 +190,7 @@ export class Transcript {
     if (d.isCompactSummary) {
       this.push({ t, kind: 'compact', text: 'Context was compacted here. Earlier conversation was summarized.' });
       m.lastKind = 'compact';
+      m.compactedAt = t;
       return;
     }
     if (d.isMeta || d.type === 'assistant') this.flushCmd();

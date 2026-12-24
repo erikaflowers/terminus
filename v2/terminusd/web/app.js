@@ -52,7 +52,13 @@ function urlTail(u) {
 }
 function urlLink(u, label) {
   const href = /^https?:/i.test(u) ? u : 'http://' + u;
-  return `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${label ?? esc(u)}</a>`;
+  return `<a href="${esc(href)}"${boardRef(href) ? ' class="board-link"' : ''} target="_blank" rel="noopener noreferrer">${label ?? esc(u)}</a>`;
+}
+/** A link to a Relic board, maybe to one object on it (`…/b/<board>#o=<ref>`): it opens in the board pane. */
+function boardRef(u) {
+  let x; try { x = new URL(u); } catch { return null; }
+  const m = x.hostname === location.hostname && x.host !== location.host && x.pathname.match(/^\/b\/([a-z0-9]{12})\/?$/);
+  return m ? { id: m[1], ref: x.hash.match(/^#o=([a-z0-9]{1,16})$/)?.[1] ?? null } : null;
 }
 const PROJ_RE = /^(?:~|\/Users\/[^/]+)\/claude projects\/([^/]+)(?:\/(.*?))?\/?$/;
 function pathTarget(raw) {
@@ -80,7 +86,7 @@ function inline(s) {
     const u = c.trim().match(/^(?:https?:\/\/\S+|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net(?::\d+)?(?:\/\S*)?)$/i);
     return hold(u ? urlLink(c.trim(), code) : pathLink(c, code) ?? code);
   });
-  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, u) => hold(`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`));
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, u) => hold(urlLink(u, esc(label))));
   s = s.replace(/(?:~|\/Users\/[a-z0-9_]+)\/claude projects\/[^\s`'"<>*,;)]+/g, (p) => { const t = p.match(/[.:]+$/)?.[0] ?? ''; const q = t ? p.slice(0, -t.length) : p; const l = pathLink(q, esc(q)); return l ? hold(l) + t : p; });
   s = s.replace(URL_RE, (m) => { const [u, tail] = urlTail(m); return hold(urlLink(u)) + tail; });
   s = esc(s)
