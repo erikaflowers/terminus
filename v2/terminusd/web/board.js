@@ -63,8 +63,9 @@ function showBoard(b) {
     body.innerHTML = `<div class="empty" style="padding:20px">This Relic gives out a plain http address, and this page is https, so the browser won't show the board in here.<br><br><a class="btn sm" href="${esc(b.url)}" target="_blank" rel="noopener">Open it in its own window</a><br><br>The agent is still told which board you picked.</div>`;
   } else {
     body.innerHTML = '';
+    // embed=1: Relic leaves out its own way back to the board list. This pane has one (All boards).
     const f = document.createElement('iframe');
-    f.className = 'bd-frame'; f.title = 'Relic board: ' + b.name; f.allow = 'clipboard-read; clipboard-write; fullscreen'; f.src = b.url;
+    f.className = 'bd-frame'; f.title = 'Relic board: ' + b.name; f.allow = 'clipboard-read; clipboard-write; fullscreen'; f.src = b.url + '?embed=1';
     body.append(f);
   }
   reportViewing();
