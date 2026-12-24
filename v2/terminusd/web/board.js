@@ -66,7 +66,9 @@ function showBoard(b, ref) {
     body.innerHTML = '';
     // embed=1: Relic leaves out its own way back to the board list. This pane has one (All boards).
     const f = document.createElement('iframe');
-    f.className = 'bd-frame'; f.title = 'Relic board: ' + b.name; f.allow = 'clipboard-read; clipboard-write; fullscreen'; f.src = b.url + '?embed=1' + (ref ? '#o=' + ref : '');
+    f.className = 'bd-frame'; f.title = 'Relic board: ' + b.name; f.allow = 'clipboard-read; clipboard-write; fullscreen';
+    f.referrerPolicy = 'origin'; // so Relic's page knows whom to tell what is selected (Terminus sends no referrer otherwise)
+    f.src = b.url + '?embed=1' + (ref ? '#o=' + ref : '');
     body.append(f);
   }
   reportViewing();
