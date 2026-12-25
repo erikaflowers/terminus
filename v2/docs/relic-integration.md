@@ -44,5 +44,5 @@ The questions and proposals below are parked until Allison picks them up.
 ## First sprint, in order
 
 1. Done: the address and the service.
-2. Embedded mode, the board as text and links to stickies: done. Heavy: the selection message and an Area button. Renner: put the selection in the agent's line.
+2. Embedded mode, the board as text, links to stickies, the selection in the agent's line and Relic's Area tool: done, live since 2026-12-24 (Relic `5ee41eb`).
 3. One real working session on a board, with Allison and one agent. What gets in the way decides the rest.
