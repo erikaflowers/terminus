@@ -1,0 +1,112 @@
+/* Terminus 2 on a phone. phone.js draws the home list, the chat header and the tray; this file sizes
+   everything for a thumb. Loaded last, and all of it is inside the one media query. */
+.insp-x { display: none; }
+/* Under 1180px the inspector lies over the button that opened it, so it needs its own way out. */
+@media (min-width: 761px) and (max-width: 1180px) {
+  .shell.show-inspector:not(.doc-open) .insp-x { display: block; position: fixed; z-index: 21; top: 10px; right: 16px; font-size: 13px; font-weight: 600; color: var(--accent); }
+  .shell.show-inspector .inspector { padding-top: 40px; }
+}
+
+@media (max-width: 760px) {
+  /* iOS zooms the page when a field's text is under 16px. */
+  input:not([type=checkbox]):not([type=radio]), select, textarea,
+  .composer textarea, .pad-notes, .pad-add textarea, .hp-compose textarea, .hp-edit, .focus select, .row-reply input, .bd-new input, .proj-bar input, .table-bar select, .modal textarea { font-size: 16px !important; }
+  .btn, .modal .btn { min-height: 40px; }
+  .btn.sm { min-height: 36px; padding: 6px 12px; font-size: 13.5px; display: inline-flex; align-items: center; justify-content: center; }
+  .icon-btn, .icon-btn.sm { width: 40px; height: 40px; }
+  .linkish { padding: 6px 0; }
+
+  /* Header */
+  .topnav { gap: 10px; padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); min-height: 56px; }
+  .topnav .avatar, .topnav .avatar.photo { width: 38px; height: 38px; }
+  .topnav h1 { font-size: 17px; line-height: 1.2; }
+  .topnav .who .sub { display: block; font-size: 12.5px; }
+  .topnav .who .sub svg { width: 11px; height: 11px; vertical-align: -1px; }
+  .mob-st.working { color: var(--info-ink); } .mob-st.waiting { color: var(--warning-ink); font-weight: 600; }
+  .topnav :is(.fx-nav, .wide-only) { display: none; }
+
+  /* Home */
+  .mob-home { padding: 4px 0 calc(24px + env(safe-area-inset-bottom)); }
+  .mob-list h2, .mob-list summary { margin: 0; padding: 18px 16px 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--text-muted); }
+  .mob-list h2.hot { color: var(--warning-ink); }
+  .mob-list summary { cursor: pointer; padding-bottom: 12px; }
+  .mob-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--border-light); color: inherit; text-decoration: none; }
+  .mob-row:active { background: var(--bg-secondary); }
+  .mob-row.waiting { background: var(--warning-bg); }
+  .mob-row .avatar { width: 42px; height: 42px; font-size: 18px; } .mob-row .avatar .dot { border-color: var(--bg-card); }
+  .mob-row.offline { opacity: .6; }
+  .mob-t { flex: 1; min-width: 0; }
+  .mob-n { display: flex; align-items: baseline; gap: 8px; } .mob-n b { font-size: 16px; font-weight: 600; white-space: nowrap; }
+  .mob-p { flex: 1; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mob-n .ts { margin-left: auto; flex: none; font-size: 12px; }
+  .mob-l { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; margin-top: 2px; font-size: 14px; line-height: 1.4; color: var(--text-secondary); overflow-wrap: anywhere; }
+  .mob-more { margin-top: 26px; border-top: 1px solid var(--border); }
+  .mob-more > * { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 48px; padding: 0 16px; border-bottom: 1px solid var(--border-light); color: var(--text-primary); font-size: 15px; text-decoration: none; text-align: left; }
+  .mob-c { font-size: 12.5px; color: var(--text-muted); }
+
+  /* Chat: the words get the room */
+  .chat { padding: 14px 14px 40px; }
+  .convo .chat { padding-bottom: 18px; }
+  .msg-assistant, .msg-user { font-size: 16px; line-height: 1.5; overflow-wrap: anywhere; }
+  .msg-user, .msg-sent { max-width: 88%; }
+  .convo .jump { bottom: 78px; }
+  .composer-wrap { display: flex; flex-direction: column; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
+  .composer-wrap > * { width: 100%; }
+  .composer-box > .statusbar, .composer-hint:not(.err), .ask-pills .ask-cmd { display: none; }
+  .composer-hint { min-height: 0; margin: 4px 0 0; order: -1; }
+  .composer { padding: 4px 4px 4px 6px; gap: 4px; align-items: flex-end; }
+  .composer textarea { padding: 9px 4px; max-height: 38dvh; min-width: 0; }
+  .composer .btn { padding: 0 14px; min-height: 40px; }
+  .composer .attach-btn { border-color: transparent; background: none; }
+  .livebar, .ask-pills { margin-bottom: 6px; }
+  .ask-pills { order: -1; } .livebar { order: -2; }
+  .ask-pills:not([hidden]) { display: flex; }
+  .ask-seg { flex: 1; } .ask-seg button { flex: 1; min-height: 34px; font-size: 13.5px; }
+  .prompt-card pre { max-height: 30dvh; }
+  .prompt-opts .btn { min-height: 42px; flex: 1 1 auto; white-space: normal; text-align: left; }
+
+  /* Tray */
+  .tray-back { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .4); display: flex; align-items: flex-end; }
+  .tray { width: 100%; background: var(--bg-card); border-top: 1px solid var(--border); padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
+  .tray-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tray-grid button { min-height: 50px; border: 1px solid var(--border); border-radius: calc(10px * var(--round)); font-size: 14px; color: var(--text-primary); }
+  .tray .statusbar { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; background: none; }
+  .tray .statusbar :is(.sb-left, .sb-right) { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tray .statusbar .limits { display: inline-flex; }
+  .tray .termbtn { display: none; }
+  .tray .sb-chip { min-height: 38px; padding: 0 12px; font-size: 13.5px; }
+  .tray-cmds { display: flex; flex-wrap: wrap; gap: 8px; } .tray-cmds .ask-cmd { min-height: 36px; padding: 0 12px; font-size: 13px; }
+
+  /* Notes and hopper, and the project panel: full screen, with a way out */
+  .inspector { width: 100vw; padding: calc(60px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom)); box-shadow: none; }
+  .shell.show-inspector .insp-x { display: block; position: fixed; z-index: 21; top: 0; left: 0; right: 0; height: calc(52px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 16px 0; text-align: right; font-size: 16px; font-weight: 600; color: var(--accent); background: var(--bg-card); border-bottom: 1px solid var(--border); }
+  .shell.doc-open .insp-x { display: none; }
+  .shell.pad-only .inspector :is(#focus, #insp-main) { display: none; }
+  .shell.show-inspector:not(.pad-only) #pad { display: none; } /* it has its own button */
+  .shell.pad-only .pad-notes { min-height: 45dvh; }
+  .pad h3 { align-items: center; gap: 10px; } .pad-tabs button { min-height: 36px; padding: 0 14px; font-size: 13.5px; }
+  .pad-add { align-items: stretch; } .pad-add textarea { min-height: 96px; } .pad-add-acts { display: flex; gap: 8px; } .pad-add-acts .btn { flex: 1; }
+  .pad-path { display: none; } .pad h3 > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pad-tabs { flex: none; }
+  .cap select { flex: 1; min-width: 0; min-height: 40px; padding: 0 8px; border: 1px solid var(--border); border-radius: calc(6px * var(--round)); background: var(--input-bg); color: var(--text-primary); }
+  .insp-sec .list a { padding: 8px 0; }
+
+  /* Panes that open over the chat */
+  .dp-head { padding: 8px 12px; padding-top: max(8px, env(safe-area-inset-top)); }
+  .hp-compose { padding: 10px 12px; } .hp-hint { display: none; } .hp-compose-acts { justify-content: flex-end; }
+  .hp-acts { flex-wrap: wrap; }
+
+  .modal-backdrop { padding: 0; place-items: end stretch; }
+  .modal { width: 100%; max-height: 92dvh; border-radius: 0; padding: 14px 16px calc(16px + env(safe-area-inset-bottom)); }
+
+  /* Lists that were tables */
+  .commit { white-space: normal; padding: 5px 0; }
+  .map { padding: 12px 12px 32px; }
+  .proj-bar { gap: 8px; } .proj-bar input { max-width: none; min-width: 0; min-height: 40px; }
+  .proj-bar label { font-size: 0; flex: none; } .proj-bar select { margin: 0; min-height: 40px; max-width: 42vw; }
+  table.projects tr { display: flex !important; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 10px 12px !important; position: relative; }
+  table.projects td { width: auto !important; padding: 0 !important; }
+  table.projects td.c-pname { flex: 1 0 100%; max-width: none; padding-right: 60px !important; }
+  table.projects td.c-agents { position: absolute; top: 10px; right: 12px; }
+  table.projects td:empty { display: none; }
+  .fx-item .btn { min-height: 40px; }
+}

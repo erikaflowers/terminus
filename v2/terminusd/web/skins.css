@@ -150,7 +150,7 @@ textarea, input { caret-color: var(--accent); }
 html[data-skin='bauhaus-night'] .fx-dial.live :is(b, span, i) { color: #0C0C0D; }
 
 /* Links: ink with a red underline; red is kept for selection and action. */
-html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row) { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
-html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row):hover { color: var(--accent-ink); }
+html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row):not(.mob-row) { color: var(--text-primary); text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 1.5px; text-underline-offset: 3px; }
+html[data-skin^='bauhaus'] a:not(.btn):not(.nav-item):not(.card):not(.attn):not(.entry):not(.fx-row):not(.mob-row):hover { color: var(--accent-ink); }
 html[data-skin^='bauhaus'] :is(.c-agent a, .c-pname a, .c-agents a, .fx-old-i, a.nav-live) { text-decoration: none !important; }
 html[data-skin='bauhaus-night'] :is(.fx-dial) { border-color: #3A3A40; }

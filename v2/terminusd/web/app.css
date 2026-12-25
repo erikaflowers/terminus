@@ -213,7 +213,7 @@ a { color: var(--accent); }
   .sidebar { display: none; }
   .back-btn { display: grid; }
   .map { padding: 16px 14px; }
-  .cards { grid-template-columns: 1fr; }
+  .cards { grid-template-columns: minmax(0, 1fr); }
   .topnav { padding-left: 12px; padding-right: 12px; }
   .chat { padding: 16px 14px 60px; }
   .msg-user { max-width: 92%; }

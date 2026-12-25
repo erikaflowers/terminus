@@ -270,7 +270,7 @@ const json = (res: ServerResponse, obj: unknown, code = 200) => send(res, code, 
 
 const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
-  '/app.js': 'app.js', '/composer.js': 'composer.js', '/aside.js': 'aside.js', '/cache.js': 'cache.js', '/board.js': 'board.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/shell.js': 'shell.js',
+  '/app.js': 'app.js', '/composer.js': 'composer.js', '/aside.js': 'aside.js', '/cache.js': 'cache.js', '/board.js': 'board.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/shell.js': 'shell.js', '/phone.js': 'phone.js', '/phone.css': 'phone.css',
   '/vendor/xterm.js': 'vendor/xterm.js', '/vendor/xterm.css': 'vendor/xterm.css', '/vendor/addon-fit.js': 'vendor/addon-fit.js', '/vendor/addon-web-links.js': 'vendor/addon-web-links.js', '/vendor/addon-unicode-graphemes.js': 'vendor/addon-unicode-graphemes.js',
   '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',

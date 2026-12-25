@@ -157,21 +157,22 @@ function newConvo(id) {
   return { id, seq: 0, first: 0, oldest: 0, results: new Map(), pending: [], lastDay: '', toolsEl: null, since: [], session: null, meta: null, prompt: null, loaded: false };
 }
 
-let view = 'factory';        // factory | map | projects | project | convo
+let view = 'factory';        // factory | map | projects | project | convo | agents (a phone's home, phone.js)
 let projRoute = null;        // { name, path }
 function route() {
   const m = location.hash.match(/^#s=([0-9a-f-]{36})/);
   const next = m ? m[1] : null;
   const pm = location.hash.match(/^#p=([^&]+)(?:&path=(.*))?$/);
-  view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : location.hash === '#map' ? 'map' : 'factory';
+  view = next ? 'convo' : pm ? 'project' : location.hash === '#projects' ? 'projects' : location.hash === '#map' ? 'map' : location.hash === '#factory' || !phone() ? 'factory' : 'agents';
   projRoute = pm ? { name: decodeURIComponent(pm[1]), path: decodeURIComponent(pm[2] || '') } : null;
   if (current && convo && $('msg')) { drafts[current] = $('msg').value; saveDraftNow(); }
+  closeTray();
   current = next;
   $('shell').classList.toggle('at-home', !current);
   $('shell').classList.toggle('fx-wide', view === 'factory');
-  $('shell').classList.remove('show-inspector');
+  $('shell').classList.remove('show-inspector', 'pad-only');
   convo = current ? newConvo(current) : null;
-  if (current) buildConvoShell(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else if (view === 'factory') { renderFactory(); fxLastPoll = Date.now(); loadFactory(); } else renderHome();
+  if (current) buildConvoShell(); else if (view === 'agents') renderAgents(); else if (view === 'projects') renderProjects(); else if (view === 'project') renderProject(); else if (view === 'factory') { renderFactory(); fxLastPoll = Date.now(); loadFactory(); } else renderHome();
   renderNav();
   renderInspector();
   if (current) { openCached(convo); loadConvo(); }
@@ -217,6 +218,7 @@ async function loadHost() {
     providers = host.providers || providers;
     $('host').textContent = host.host + ' · ' + host.sessions.length + ' agents';
     renderNav(); warmCache();
+    if (view === 'agents') renderAgents();
     if (view === 'map') { if (!document.activeElement?.closest?.('.sessions select, .table-bar select')) renderHome(); renderInspector(); }
   } catch (e) { $('host').textContent = 'host unreachable'; if (!e.status) setOnline(false); }
   finally { hostBusy = false; }
@@ -431,7 +433,7 @@ function navRow(el, s, pinned) {
 }
 
 function renderHome() {
-  $('topnav').innerHTML = `<div class="who"><h1>Host map</h1><div class="sub">${esc(host?.host ?? '')} · updated ${esc(clock(host?.scannedAt))}</div></div><button class="btn" onclick="openLauncher()">＋ New session</button>`;
+  $('topnav').innerHTML = `${HOME_BTN}<div class="who"><h1>Host map</h1><div class="sub">${esc(host?.host ?? '')} · updated ${esc(clock(host?.scannedAt))}</div></div><button class="btn" onclick="openLauncher()">＋ New session</button>`;
   if (!host) { $('center').innerHTML = '<div class="map"><p class="empty">Looking for sessions…</p></div>'; return; }
   const att = host.sessions.filter((s) => s.state !== 'idle')
     .sort((a, b) => (a.state === 'waiting' ? -1 : 1) - (b.state === 'waiting' ? -1 : 1))
@@ -839,7 +841,7 @@ function paintWork(g) {
   const head = live ? `Working · ${esc(now.querySelector('.ttitle')?.textContent || '')}`
     : n === 1 ? `${esc(steps[0].dataset.name)} · ${esc(steps[0].querySelector('.ttitle')?.textContent || '')}`
     : `Worked · ${n} steps`;
-  const meta = [n > 1 && !live ? esc(mix) : live ? `${n} step${n > 1 ? 's' : ''}` : '', agents ? `⑂ ${agents} agent${agents > 1 ? 's' : ''}` : '', mins >= 1 ? `${mins} min` : '', failed ? `<b class="work-err">${failed} failed</b>` : '']
+  const meta = [failed ? `<b class="work-err">${failed} failed</b>` : '', n > 1 && !live ? esc(mix) : live ? `${n} step${n > 1 ? 's' : ''}` : '', agents ? `⑂ ${agents} agent${agents > 1 ? 's' : ''}` : '', mins >= 1 ? `${mins} min` : '']
     .filter(Boolean).join(' · ');
   setHTML(g.querySelector('.work-t'), head);
   setHTML(g.querySelector('.work-meta'), meta);
@@ -955,6 +957,7 @@ async function loadEarlier() {
 function renderTop() {
   const s = convo?.session || everyChat().find((x) => x.id === current);
   if (!s) return;
+  if (phone()) return phoneTop(s);
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
     <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
     <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
@@ -1005,6 +1008,7 @@ function renderInspector() {
   const el = $('inspector');
   if (view === 'projects' || view === 'project') return; // those views draw their own
   if (view === 'factory') return;                        // the Factory uses the full width
+  if (view === 'agents') return renderCapture(el);
   if (!current) {
     const n = host?.sessions.length ?? 0;
     const working = host?.sessions.filter((s) => s.state === 'working').length ?? 0;
@@ -1242,7 +1246,7 @@ let projects = null;
 let projSort = localStorage.getItem('terminus.projSort') || 'recent';
 let projFilter = '';
 async function renderProjects(fresh) {
-  $('topnav').innerHTML = `<div class="who"><h1>Projects</h1><div class="sub">${esc(projects?.root || '~/claude projects')} · ${projects ? projects.projects.length + ' folders' : 'loading…'}</div></div>
+  $('topnav').innerHTML = `${HOME_BTN}<div class="who"><h1>Projects</h1><div class="sub">${esc(projects?.root || '~/claude projects')} · ${projects ? projects.projects.length + ' folders' : 'loading…'}</div></div>
     <button class="btn ghost" id="proj-refresh">Refresh</button>`;
   $('proj-refresh').onclick = () => renderProjects(true);
   if (!projects || fresh) {

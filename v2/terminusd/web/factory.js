@@ -32,6 +32,7 @@ async function loadFactory() {
     if (t0 < (Act.lastWrite || 0) && fx) { fxLastPoll = 0; return; } // started before an action: stale
     fx = d; setOnline(true);
     if (view === 'factory') renderFactory();
+    if (view === 'agents') renderAgents();
     renderNav();
   } catch (e) { if (!e.status) setOnline(false); }
   finally { fxBusy = false; }
@@ -69,7 +70,7 @@ function queue() {
 
 // ── Page ──────────────────────────────────────────────────────────────────────
 function renderFactory() {
-  $('topnav').innerHTML = `<div class="who"><h1>Factory</h1><div class="sub">${esc(fx?.host ?? host?.host ?? '')} · everything waiting on you, in flight and queued</div></div><a class="btn sm ghost fx-nav" href="#map">Map</a><a class="btn sm ghost fx-nav" href="#projects">Projects</a><button class="btn sm ghost fx-nav" onclick="toggleShell()">Terminal</button><button class="btn sm ghost" onclick="openShutdown()" title="Run the shutdown protocol on several agents">⏻ Shutdown…</button><button class="btn" onclick="openLauncher()">＋ New</button>`;
+  $('topnav').innerHTML = `${HOME_BTN}<div class="who"><h1>Factory</h1><div class="sub">${esc(fx?.host ?? host?.host ?? '')} · everything waiting on you, in flight and queued</div></div><a class="btn sm ghost fx-nav" href="#map">Map</a><a class="btn sm ghost fx-nav" href="#projects">Projects</a><button class="btn sm ghost fx-nav" onclick="toggleShell()">Terminal</button><button class="btn sm ghost wide-only" onclick="openShutdown()" title="Run the shutdown protocol on several agents">⏻ Shutdown…</button><button class="btn" onclick="openLauncher()">＋ New</button>`;
   let root = document.querySelector('#center > .fx');
   if (!root) {
     $('center').innerHTML = `<div class="fx"><div class="fx-dials" id="fx-dials"></div><div class="fx-cols">

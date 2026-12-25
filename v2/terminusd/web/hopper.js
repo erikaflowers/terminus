@@ -17,7 +17,7 @@ function openHopper(project, name) {
   pane.hidden = false; pane.classList.add('hop');
   pane.innerHTML = `<div class="dp-head"><div class="dp-title"><b>Hopper</b><span class="dp-where">${esc(Hop.name)} · top is next</span></div>
     <div class="dp-acts"><button class="icon-btn" data-copy title="Copy the file's path">⧉</button><button class="icon-btn" data-close title="Close">✕</button></div></div>
-    <div class="hp-compose"><textarea rows="2" placeholder="An idea or a prompt for later… (⌘↩ adds it to the bottom)"></textarea>
+    <div class="hp-compose"><textarea rows="2" placeholder="An idea or a prompt for later…${phone() ? '' : ' (⌘↩ adds it to the bottom)'}"></textarea>
       <div class="hp-compose-acts"><span class="hp-hint">Agents see this list. Tick items and hand them over, or say “do the next 3 in the hopper”.</span><button class="btn sm ghost" data-add="top">Add to top</button><button class="btn sm" data-add="bottom">Add</button></div></div>
     <div class="hp-selbar" hidden></div>
     <div class="dp-body hp-body"><div class="hp-list"></div><div class="hp-archive"></div></div>
@@ -124,6 +124,9 @@ function toBox(text) {
   return true;
 }
 
+/** A phone shows one thing at a time: after a prompt goes in the box, show the box. */
+function boxSeen() { if (phone()) { closeHopper(); $('shell').classList.remove('show-inspector', 'pad-only'); } }
+
 async function hopClick(e) {
   const b = e.target.closest('[data-a]'); if (!b) return;
   if (e.target.closest('a')) return; // links inside a prompt open as usual
@@ -133,7 +136,7 @@ async function hopClick(e) {
   const id = row.dataset.id, x = hopItem(id); if (!x) return;
   if (a === 'expand') { if (getSelection().toString()) return; Hop.expanded.has(id) ? Hop.expanded.delete(id) : Hop.expanded.add(id); b.classList.toggle('open'); return; }
   if (a === 'edit') return hopEdit(row, x);
-  if (a === 'send') { if (toBox(x.text)) { await hopOp({ op: 'sent', ids: [id] }); hopSay('In the box. Press Send when ready; it stays in the hopper.'); } return; }
+  if (a === 'send') { if (toBox(x.text)) { await hopOp({ op: 'sent', ids: [id] }); hopSay('In the box. Press Send when ready; it stays in the hopper.'); boxSeen(); } return; }
   if (a === 'done') { if (await hopOp({ op: 'done', ids: [id] })) undoSay('Done, moved to the archive', { op: 'restore', ids: [id] }); return; }
   if (a === 'delete') {
     const pos = Hop.data.items.filter((y) => y.state !== 'done').indexOf(x);
@@ -167,13 +170,13 @@ async function hopSelbar(e) {
   if (s === 'done') { if (await hopOp({ op: 'done', ids })) undoSay(`${ids.length} done`, { op: 'restore', ids }); return; }
   if (s === 'send') {
     const text = sel.length === 1 ? sel[0].text : sel.map((x, i) => `**${i + 1}.** ${x.text}`).join('\n\n');
-    if (toBox(text)) { await hopOp({ op: 'sent', ids }); hopSay(`${ids.length} prompts in the box, joined. They stay in the hopper.`); }
+    if (toBox(text)) { await hopOp({ op: 'sent', ids }); hopSay(`${ids.length} prompts in the box, joined. They stay in the hopper.`); boxSeen(); }
     return;
   }
   if (s === 'hand') {
     const n = ids.length;
     const text = `Take the ${n === 1 ? 'prompt' : `${n} prompts`} I selected in the hopper (${Hop.name}) and do ${n === 1 ? 'it' : 'them as one job, in my order'}. Run \`terminus-pad hopper selected --start\` to read ${n === 1 ? 'it' : 'them'}, and \`terminus-pad hopper done <ids>\` as each is finished.`;
-    if (toBox(text)) { await hopOp({ op: 'sent', ids }); hopSay('Instruction in the box. Press Send; the agent pulls the prompts from the hopper.'); }
+    if (toBox(text)) { await hopOp({ op: 'sent', ids }); hopSay('Instruction in the box. Press Send; the agent pulls the prompts from the hopper.'); boxSeen(); }
   }
 }
 

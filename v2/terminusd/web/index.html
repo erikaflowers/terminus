@@ -12,7 +12,7 @@
   window.BASE = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
   // Skin: the server holds the choice (/api/prefs); this local copy only avoids a flash before it answers.
   (function () { var k; try { k = localStorage.getItem('terminus.skin'); } catch (e) {} document.documentElement.dataset.skin = k || 'bauhaus'; })();
-  document.write('<link rel="stylesheet" href="' + BASE + 'app.css"><link rel="stylesheet" href="' + BASE + 'skins.css">');
+  document.write('<link rel="stylesheet" href="' + BASE + 'app.css"><link rel="stylesheet" href="' + BASE + 'skins.css"><link rel="stylesheet" href="' + BASE + 'phone.css">');
 </script>
 </head>
 <body>
@@ -42,8 +42,9 @@
 
   <aside class="docpane" id="docpane" hidden></aside>
   <aside class="inspector" id="inspector"></aside>
+  <button class="insp-x" id="insp-x" aria-label="Close">Done</button>
   <aside class="shellpane" id="shellpane" aria-label="Terminal" hidden></aside>
 </div>
-<script>document.write('<script src="' + BASE + 'act.js"><\/script><script src="' + BASE + 'composer.js"><\/script><script src="' + BASE + 'aside.js"><\/script><script src="' + BASE + 'cache.js"><\/script><script src="' + BASE + 'factory.js"><\/script><script src="' + BASE + 'forms.js"><\/script><script src="' + BASE + 'pad.js"><\/script><script src="' + BASE + 'docpane.js"><\/script><script src="' + BASE + 'hopper.js"><\/script><script src="' + BASE + 'board.js"><\/script><script src="' + BASE + 'resize.js"><\/script><script src="' + BASE + 'shell.js"><\/script><script src="' + BASE + 'app.js"><\/script>');</script>
+<script>document.write('<script src="' + BASE + 'act.js"><\/script><script src="' + BASE + 'composer.js"><\/script><script src="' + BASE + 'aside.js"><\/script><script src="' + BASE + 'cache.js"><\/script><script src="' + BASE + 'factory.js"><\/script><script src="' + BASE + 'forms.js"><\/script><script src="' + BASE + 'pad.js"><\/script><script src="' + BASE + 'docpane.js"><\/script><script src="' + BASE + 'hopper.js"><\/script><script src="' + BASE + 'board.js"><\/script><script src="' + BASE + 'resize.js"><\/script><script src="' + BASE + 'shell.js"><\/script><script src="' + BASE + 'phone.js"><\/script><script src="' + BASE + 'app.js"><\/script>');</script>
 </body>
 </html>

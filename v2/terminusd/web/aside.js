@@ -28,7 +28,7 @@ function renderAsk() {
   const mode = sendMode();
   box.classList.toggle('side', mode === 'side');
   const name = (s?.agent ?? 'the agent').replace(/ \(.*\)$/, ''); // short, so it fits on a phone
-  ta.placeholder = s?.state === 'offline' ? `${name} is offline` : mode === 'side' ? `Side question for ${name}…` : working ? `Message ${name} (read at the next step)…` : `Message ${name}…`;
+  ta.placeholder = s?.state === 'offline' ? `${name} is offline` : mode === 'side' ? (phone() ? `Ask ${name}…` : `Side question for ${name}…`) : working && !phone() ? `Message ${name} (read at the next step)…` : `Message ${name}…`;
   pills.hidden = !working;
   if (!working) return;
   const files = attList().length > 0;

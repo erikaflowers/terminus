@@ -23,7 +23,7 @@ function mountPad(box, repo) {
     <div class="pad-pane" data-pane="notes"><textarea class="pad-notes" spellcheck="true" placeholder="Notes for ${esc(name)}: ideas, prompts to try, things to check. Every agent on this repo can read them when you ask."></textarea>
       <div class="pad-conflict" hidden>An agent changed these notes while you were typing. <button class="linkish" data-c="theirs">Use theirs</button> · <button class="linkish" data-c="mine">Keep mine</button></div></div>
     <div class="pad-pane" data-pane="prompts"><div class="pad-hop"></div>
-      <div class="pad-add"><textarea rows="2" placeholder="Drop an idea or prompt in the hopper (⌘↩ adds)"></textarea><span class="pad-add-acts"><button class="btn sm ghost" data-open>Open hopper</button><button class="btn sm" data-add>Add</button></span></div></div>
+      <div class="pad-add"><textarea rows="2" placeholder="Drop an idea or prompt in the hopper${phone() ? '' : ' (⌘↩ adds)'}"></textarea><span class="pad-add-acts"><button class="btn sm ghost" data-open>Open hopper</button><button class="btn sm" data-add>Add</button></span></div></div>
     <div class="pad-foot"><span class="pad-st"></span><button class="linkish pad-path" title="Copy the file's path, to point an agent at it">path</button></div></div>`;
   const ta = box.querySelector('.pad-notes');
   ta.oninput = () => { Pad.dirty = true; Pad.text = ta.value; padSay('Editing…'); clearTimeout(Pad.timer); Pad.timer = setTimeout(saveNotes, 700); padSize(ta); };
