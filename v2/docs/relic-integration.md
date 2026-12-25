@@ -11,7 +11,7 @@ For the sprint with Allison, Heavy (Relic) and Renner (Terminus). Written 2026-1
 - **The agent knows (`src/outline.ts`):** while a board is open, each prompt to that chat carries the board as text: every object with its color, words and place (areas, then columns), the arrows, what she has selected, and what changed since the agent's last prompt. It is sent whole when something changed or the agent may have forgotten (new session, compacted), kept under about 8,000 characters, and says how to read the rest. If Relic doesn't answer in 0.7 s, only the board's name and address are sent.
 - **Selection:** Relic's page posts `{relic: 1, type: 'selection', board, seq, refs}` to this page when it is embedded. The pane's title shows "2 selected". Only refs are passed on, and nothing is stored.
 - **Links to objects:** an agent links a sticky as `[words](<board address>#o=<ref>)`. In a chat it looks like a yellow note, and a click opens the pane there.
-- **Agents write only when she asks,** under their own name, and don't change her words. (Proposed to her 2026-12-24, not yet confirmed.)
+- **Agents contribute (Allison, 2026-12-24).** Each prompt invites the agent to add to the open board without being asked: a few short stickies at a time, beside what they are about, under its own name. It doesn't change, move or delete what she made unless she asks, and it says in the chat what it added, with links (`INVITE` in `src/outline.ts`). How an agent's work looks on the board is Relic's side.
 
 Tested against a separate relicd with throwaway boards. An agent given only that line read the board, added a frame with three stickies, and they appeared in the pane.
 

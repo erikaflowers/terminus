@@ -2,6 +2,8 @@
 // which boards exist, shows one in a pane, and tells the chat's agent which board Allison has open. The
 // browser can't ask Relic itself (it refuses other sites' pages), so the list goes through here.
 
+import { INVITE } from './outline.ts';
+
 // Relic's address on this machine, for terminusd only. Each board also carries Relic's public address
 // (its RELIC_PUBLIC_URL), and the pane and the agents use that one.
 const RELIC = (process.env.TERMINUS_RELIC ?? 'http://127.0.0.1:5198').replace(/\/+$/, '');
@@ -28,5 +30,5 @@ export async function contents(id: string): Promise<{ seq: number; objects: any[
 
 /** What the chat's agent is told when the board's content can't be fetched in time. */
 export function boardNote(b: Board, agent: string): string {
-  return `Terminus board pane: Allison has the Relic board "${b.name}" open beside this chat. "The board" means it. You can read and change it, and she sees your changes live: start with GET ${new URL(b.url).origin}/api/v1/boards/${b.id}/summary, send the header "X-Relic-Agent: ${agent}" with every write, and see ${RELIC_DOCS} for the rest (objects, batch, changes).`;
+  return `Terminus board pane: Allison has the Relic board "${b.name}" open beside this chat. "The board" means it. She sees your changes live. Start with GET ${new URL(b.url).origin}/api/v1/boards/${b.id}/summary, send the header "X-Relic-Agent: ${agent}" with every write, and see ${RELIC_DOCS} for the rest (objects, batch, changes). ${INVITE}`;
 }

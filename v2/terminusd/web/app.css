@@ -663,6 +663,16 @@ details.past summary { cursor: pointer; font-size: 13px; color: var(--text-secon
 .sd-st.ok { color: var(--success); } .sd-st.err { color: var(--error-ink); }
 .queued { display: flex; flex-direction: column; gap: 4px; padding: 6px 10px; margin-bottom: 6px; border: 1px dashed var(--border); border-radius: calc(10px * var(--round)); background: var(--bg-card); font-size: 13px; }
 .queued .q-h { display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); font-size: 12px; }
+.msg-peer { align-self: stretch; }
+.peer { border: 1px solid var(--border); border-radius: calc(10px * var(--round)); background: var(--bg-card); }
+.peer > summary { display: flex; align-items: center; gap: 10px; padding: 8px 12px; cursor: pointer; list-style: none; }
+.peer > summary::-webkit-details-marker { display: none; }
+.peer > summary .dot { display: none; }
+.peer .peer-h { flex: 1; min-width: 0; font-size: 13px; }
+.peer .peer-l { display: block; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.peer[open] .peer-l { display: none; }
+.peer > .msg-assistant { padding: 2px 14px 12px; max-width: none; font-size: 14px; }
+.queued .peer { background: none; }
 .queued .q-i { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ── Sidebar: live activity ──────────────────────────────────────────────── */

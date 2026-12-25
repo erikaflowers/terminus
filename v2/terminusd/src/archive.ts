@@ -55,6 +55,7 @@ const q = {
   last: db.prepare('SELECT seq, sid, t, kind, body FROM (SELECT * FROM events WHERE chat = ? ORDER BY seq DESC LIMIT ?) ORDER BY seq'),
   since: db.prepare('SELECT seq, sid, t, kind, body FROM events WHERE chat = ? AND seq > ? ORDER BY seq LIMIT 2000'),
   before: db.prepare('SELECT seq, sid, t, kind, body FROM (SELECT * FROM events WHERE chat = ? AND seq < ? ORDER BY seq DESC LIMIT ?) ORDER BY seq'),
+  lastSaid: db.prepare("SELECT max(t) AS t FROM events WHERE chat = ? AND kind NOT IN ('aside', 'session')"),
   ends: db.prepare('SELECT min(seq) AS first, max(seq) AS last FROM events WHERE chat = ?'),
   sent: db.prepare("SELECT 1 FROM events WHERE sid = ? AND kind = 'tool' AND EXISTS (SELECT 1 FROM json_each(body, '$.files') WHERE value = ?) LIMIT 1"),
 };
@@ -75,6 +76,12 @@ export const addSession = (sid: string, chat: string, path?: string, startedAt?:
 /** Append events to a chat, in the order given. Ones it already has are skipped. */
 export function store(chat: string, sid: string, evs: { eid: string; ev: any }[]) {
   if (!evs.length) return;
+  // Messages between agents are only kept since 2026-12-24. seq is the scroll order, so older ones, met again
+  // when a transcript is reread, would land at the bottom of the chat: leave them out.
+  if (evs.some((e) => e.ev.kind === 'peer')) {
+    const last = (q.lastSaid.get(chat) as any)?.t as string | null;
+    if (last) evs = evs.filter((e) => e.ev.kind !== 'peer' || e.ev.t > last);
+  }
   db.exec('BEGIN');
   try {
     for (const { eid, ev } of evs) { const { n, t, kind, ...body } = ev; q.add.run(chat, eid, sid, t || null, kind, JSON.stringify(body)); }

@@ -638,15 +638,15 @@ function checkLanded(p, arrived) {
 
 function renderQueued() {
   const el = $('queued'); if (!el || !convo) return;
-  const q = convo.meta?.queue ?? [];
-  if (!q.length) { el.hidden = true; setHTML(el, ''); return; }
+  const all = convo.meta?.queue ?? [], q = all.filter((x) => !x.peer), from = all.filter((x) => x.peer);
+  if (!all.length) { el.hidden = true; setHTML(el, ''); return; }
   el.hidden = false;
   const busy = Act.busy(convo.id + ':pull');
-  if (setHTML(el, `<div class="q-h"><span>Waiting in Claude Code's queue (${q.length}): it reads ${q.length > 1 ? 'these' : 'this'} when it finishes its step</span><button class="btn sm ghost${Act.cls(convo.id + ':pull')}" id="q-pull" ${busy ? 'disabled' : ''} title="Take queued messages back into the box to edit them">Pull back</button></div>${q.map((x) => `<div class="q-i">${esc(x.text.replace(/\s+/g, ' '))}</div>`).join('')}`)) {
+  if (setHTML(el, from.map((x) => peerCard({ ...x.peer, text: x.text, t: x.t }, 'not read yet')).join('') + (!q.length ? '' : `<div class="q-h"><span>Waiting in Claude Code's queue (${q.length}): it reads ${q.length > 1 ? 'these' : 'this'} when it finishes its step</span><button class="btn sm ghost${Act.cls(convo.id + ':pull')}" id="q-pull" ${busy ? 'disabled' : ''} title="Take queued messages back into the box to edit them">Pull back</button></div>${q.map((x) => `<div class="q-i">${esc(x.text.replace(/\s+/g, ' '))}</div>`).join('')}`)) && q.length) {
     $('q-pull').onclick = async () => {
       const c = convo;
       if (c.chrome?.input?.text) { flash("The terminal's box has text; clear it first."); return; }
-      try { await act(c.id + ':pull', () => api(`api/session/${c.id}/key`, { key: 'Up' }), { label: 'Pulling back', el: $('q-pull'), settleMs: 4000, settle: () => !!c.chrome?.input?.text || !(c.meta?.queue ?? []).length }); }
+      try { await act(c.id + ':pull', () => api(`api/session/${c.id}/key`, { key: 'Up' }), { label: 'Pulling back', el: $('q-pull'), settleMs: 4000, settle: () => !!c.chrome?.input?.text || !(c.meta?.queue ?? []).some((x) => !x.peer) }); }
       catch (e) { flash(e.message); }
     };
   }
@@ -739,6 +739,12 @@ async function rewindTo(e, btn) {
   setTimeout(loadConvo, 300);
 }
 
+/** Another agent's message to this one, closed: who it's from and its first line. It opens to the whole text. */
+function peerCard(e, note = '') {
+  const [first, ...rest] = e.text.split('\n');
+  return `<details class="peer" title="${esc(clock(e.t))}"><summary>${avatar({ agentKey: e.key || '', agent: e.from, state: '' })}<span class="peer-h"><b>Message from ${esc(e.from)}</b>${note ? ` <span class="ts">${esc(note)}</span>` : ''}<span class="peer-l">${esc(first)}</span></span></summary><div class="msg-assistant">${md(rest.join('').trim() ? e.text : first)}</div></details>`;
+}
+
 function sentNode(e) {
   const d = document.createElement('div');
   d.className = 'msg-sent';
@@ -775,6 +781,7 @@ function eventNode(e) {
   else if (e.kind === 'command') { d.className = 'marker' + (e.out ? ' has-out' : ''); d.innerHTML = `<b>${esc('/' + e.text.replace(/^\//, ''))}</b>${e.out ? `<div class="cmd-out">${esc(e.out.replace(/`([^`\n]+)`/g, '$1'))}</div>` : ''}`; }
   else if (e.kind === 'session') return sessionBar(e);
   else if (e.kind === 'aside') return asideNode(e);
+  else if (e.kind === 'peer') { d.className = 'msg-peer'; d.innerHTML = peerCard(e); }
   else if (e.kind === 'compact') { d.className = 'divider'; d.textContent = e.text; }
   else return null;
   return d;
@@ -890,7 +897,7 @@ function buildNodes(events, state) {
     if (n) {
       frag.appendChild(n);
       if (e.kind === 'assistant' && state.toolsEl) (state.since ||= []).push(n);
-      else if (state.toolsEl && (e.kind === 'user' || e.kind === 'compact' || e.kind === 'command' || e.kind === 'session')) { state.toolsEl = null; state.since = []; }
+      else if (state.toolsEl && (e.kind === 'user' || e.kind === 'peer' || e.kind === 'compact' || e.kind === 'command' || e.kind === 'session')) { state.toolsEl = null; state.since = []; }
       else if (state.toolsEl) (state.since ||= []).push(n);
     }
     if (e.kind === 'user' && state === convo && convo.pending.length) checkLanded(convo.pending.shift(), e.text);

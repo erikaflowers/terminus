@@ -15,7 +15,7 @@ import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
 import { listPanes, listClaude, installedVersion, type ClaudeSession, type Pane, type Restarting } from './scan.ts';
-import { Transcript } from './transcript.ts';
+import { Transcript, peers } from './transcript.ts';
 import { redact } from './redact.ts';
 import { listProjects, browse } from './projects.ts';
 import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus, PROJECTS } from './repo.ts';
@@ -159,6 +159,12 @@ function rescanSoon(note: unknown) {
   scanSoon = setTimeout(() => { scanSoon = null; scan(); broadcast('hook', note); }, 60);
 }
 const transcripts = new Map<string, Transcript>();
+peers.who = ({ pid, title }) => {
+  const s = sessions.find((x) => x.pid === pid) ?? sessions.find((x) => title && (x.name === title || x.agent === title));
+  if (s) return s;
+  const c = pid ? archive.allChats().find((x) => x.pid === pid) : undefined; // it has ended since
+  return c && { agent: c.agent, agentKey: c.agent_key };
+};
 
 function transcriptFor(s: ClaudeSession): Transcript | undefined {
   if (!s.transcript) return undefined;
@@ -371,7 +377,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
       providers: providerStatus,
       ...scroll,
-      meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs, queue: (t.meta.queue ?? []).filter((q) => q.mine), tasks: [...(facts.get(s.id)?.tasks?.values() ?? [])] } : null,
+      meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs, queue: (t.meta.queue ?? []).filter((q) => q.mine).map(({ raw, ...q }) => q), tasks: [...(facts.get(s.id)?.tasks?.values() ?? [])] } : null,
       subagents: subagentsOf(s.transcript, true).slice(0, 40),
       activity: eventsOf(s.id).slice(-30),
     });

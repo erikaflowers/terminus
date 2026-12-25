@@ -13,7 +13,8 @@ export type Ev =
   | { n: number; t: string; kind: 'command'; text: string; out?: string }
   | { n: number; t: string; kind: 'tool'; id: string; name: string; title: string; detail?: string; diff?: { old: string; new: string }; files?: string[]; caption?: string }
   | { n: number; t: string; kind: 'result'; id: string; text: string; error: boolean }
-  | { n: number; t: string; kind: 'compact'; text: string };
+  | { n: number; t: string; kind: 'compact'; text: string }
+  | { n: number; t: string; kind: 'peer'; from: string; key?: string; text: string }; // another agent's message to this one
 
 export interface Meta {
   title?: string;
@@ -33,7 +34,7 @@ export interface Meta {
   lastUserAt?: string;
   pending?: { id: string; name: string; input: any }; // a question or plan waiting for her answer
   sent?: string[];
-  queue?: { t: string; text: string; mine: boolean }[]; // Claude Code's queue of messages waiting for the agent          // files the agent sent her (SendUserFile): the only non-upload files the app may open
+  queue?: { t: string; text: string; mine: boolean; peer?: { from: string; key?: string }; raw?: string }[]; // Claude Code's queue of messages waiting for the agent          // files the agent sent her (SendUserFile): the only non-upload files the app may open
   touched: Record<string, { n: number; last: number }>; // project folders the agent's tools touched
 }
 
@@ -45,6 +46,21 @@ const URL_RE = /https?:\/\/[^\s)<>\]"'`]+/g;
 const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s);
 const home = process.env.HOME ?? '';
 const tidy = (p: unknown) => (typeof p === 'string' ? p.replace(home, '~') : '');
+
+// Messages between agents. Claude Code names the sender by its socket (which has the pid in it) and by the
+// session's title. server.ts knows which agent that is.
+export const peers = { who: (_: { pid?: number; title?: string }): { agent: string; agentKey: string } | undefined => undefined };
+const PEER_RE = /<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>/;
+// Claude Code writes the tag's attributes differently when a message joins the queue and when it leaves it.
+const bodyOf = (raw: string) => raw.match(PEER_RE)?.[2].trim().slice(0, 1000);
+function peerMessage(raw: string): { from: string; key?: string; text: string } | null {
+  const m = raw.match(PEER_RE);
+  if (!m) return null;
+  const at = (k: string) => m[1].match(new RegExp(` ${k}="([^"]*)"`))?.[1];
+  const title = at('from-name'), pid = Number(at('from')?.match(/\/(\d+)\.sock$/)?.[1]) || undefined;
+  const who = peers.who({ pid, title });
+  return { from: who?.agent ?? (redact(title ?? '') || 'Another agent'), key: who?.agentKey, text: redact(clip(m[2].trim(), MAX_TEXT)) };
+}
 
 function toolTitle(name: string, input: any): { title: string; detail?: string; diff?: { old: string; new: string } } {
   const i = input ?? {};
@@ -77,6 +93,11 @@ function toolTitle(name: string, input: any): { title: string; detail?: string; 
       return { title: `Pinged you: ${String(i.message ?? i.title ?? i.body ?? '').slice(0, 160)}` };
     case 'ExitPlanMode':
       return { title: 'Plan ready for your approval', detail: clip(String(i.plan ?? ''), 4000) };
+    case 'SendMessage': {
+      const to = String(i.to ?? '').replace(/ \[[0-9a-f]+\]$/, ''), said = String(i.message ?? '').trim();
+      const name = peers.who({ title: to, pid: Number(to.match(/\/(\d+)\.sock$/)?.[1]) || undefined })?.agent ?? (/^[a-z]+:\//.test(to) ? 'another agent' : to);
+      return said ? { title: `Message to ${name}: ${said.split('\n')[0].slice(0, 160)}`, detail: clip(said, 8000) } : { title: `Asked to hear when ${name} is done` };
+    }
     case 'TodoWrite':
       return { title: 'Update the to-do list' };
     default: {
@@ -162,9 +183,13 @@ export class Transcript {
         // Messages typed while the agent was busy wait in Claude Code's queue until it reads them.
         const q = (m.queue ??= []);
         const c = typeof d.content === 'string' ? d.content : '';
-        if (d.operation === 'enqueue') q.push({ t, text: redact(clip(c, 600)), mine: !/^<(task-notification|system-reminder|local-command)/.test(c.trim()) });
+        if (d.operation === 'enqueue') {
+          const p = peerMessage(c);
+          if (p) q.push({ t, text: clip(p.text, 4000), mine: true, peer: { from: p.from, key: p.key }, raw: bodyOf(c) });
+          else q.push({ t, text: redact(clip(c, 600)), mine: !/^(<(task-notification|system-reminder|local-command)|\[Cross-session )/.test(c.trim()) });
+        }
         else if (d.operation === 'dequeue') q.shift();
-        else if (d.operation === 'remove') { const i = q.findIndex((x) => c && c.startsWith(x.text.slice(0, 40))); q.splice(i >= 0 ? i : 0, 1); }
+        else if (d.operation === 'remove') { const i = q.findIndex((x) => c && (x.raw ? bodyOf(c) === x.raw : c.startsWith(x.text.slice(0, 40)))); q.splice(i >= 0 ? i : 0, 1); }
         if (q.length > 20) q.splice(0, q.length - 20);
         return;
       }
@@ -174,6 +199,10 @@ export class Transcript {
       case 'system':
         // Commands Claude Code runs itself (/model, /restart …) are system records in newer versions.
         if (d.subtype === 'local_command' && typeof d.content === 'string' && (!d.isSidechain || this.sidechain)) this.userText(t, d.content);
+        return;
+      case 'attachment':
+        // Read in the middle of a step, another agent's message is an attachment.
+        if (d.attachment?.type === 'queued_command' && typeof d.attachment.prompt === 'string' && (!d.isSidechain || this.sidechain)) this.peerText(t, d.attachment.prompt);
         return;
       case 'user':
       case 'assistant':
@@ -194,7 +223,10 @@ export class Transcript {
       return;
     }
     if (d.isMeta || d.type === 'assistant') this.flushCmd();
-    if (d.isMeta) return;
+    if (d.isMeta) {
+      if (d.origin?.kind === 'peer') this.peerText(t, typeof msg.content === 'string' ? msg.content : resultText(msg.content));
+      return;
+    }
 
     const content = msg.content;
     if (d.type === 'user') {
@@ -270,6 +302,11 @@ export class Transcript {
       const cur = this.meta.touched[dir] ?? { n: 0, last: 0 };
       this.meta.touched[dir] = { n: cur.n + 1, last: this.seq };
     }
+  }
+
+  private peerText(t: string, raw: string) {
+    const p = peerMessage(raw);
+    if (p) { this.push({ t, kind: 'peer', ...p }); this.meta.lastKind = 'user'; }
   }
 
   private userText(t: string, raw: string) {

@@ -8,6 +8,9 @@ type Obj = any;
 export interface Seen { board: string; seq: number; objects: Map<string, Slim> }
 interface Slim { type: string; text: string; look: string; x: number; y: number; w: number; h: number; parent: string; by: string }
 
+/** What every agent is told about writing on her boards (Allison, 2026-12-24: agents should contribute, visibly as themselves). */
+export const INVITE = 'You are a contributor on this board, not only a reader: she wants agents to add to it without being asked. When this conversation or the board gives you something that belongs there (an idea, a question, a gap or risk, a link between two of her notes), add it beside what it is about (create with "near": "REF"), one short thought per sticky, a few at most, and nothing just to have added something. Leave what she made as it is: change, move or delete it only if she asks. Say in your reply what you added, with links.';
+
 const ROOM = 8000; // characters per prompt for all of it, more or less (Claude Code cuts hook output at 10,000)
 const one = (s: unknown) => String(s ?? '').replace(/\s*\n\s*/g, ' / ').replace(/\s+/g, ' ').trim();
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
@@ -97,7 +100,8 @@ export function outline(b: Board, seq: number, objects: Obj[], opts: { agent: st
   }
 
   const api = b.url.replace('/b/', '/api/v1/boards/');
-  out.push(`To point at an object in your reply, link it in Markdown with your own words, like [the wizard idea](${b.url}#o=REF): she clicks it and the pane goes there. Positions, sizes and full text: GET ${api}/objects (or /summary first on a big board). Write to the board only when she asks for it, never change her own words unless she says so, and send "X-Relic-Agent: ${opts.agent}" with every write; ${opts.docs} has the calls.`);
+  out.push(`To point at an object in your reply, link it in Markdown with your own words, like [the wizard idea](${b.url}#o=REF): she clicks it and the pane goes there. Positions, sizes and full text: GET ${api}/objects (or /summary first on a big board). `);
+  out.push(`${INVITE} Send "X-Relic-Agent: ${opts.agent}" with every write; ${opts.docs} has the calls.`);
   return { text: out.join('\n'), seen: { board: b.id, seq, objects: now } };
 }
 
