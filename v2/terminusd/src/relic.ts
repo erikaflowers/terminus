@@ -3,6 +3,7 @@
 // browser can't ask Relic itself (it refuses other sites' pages), so the list goes through here.
 
 import { INVITE } from './outline.ts';
+import { face } from './portraits.ts';
 
 // Relic's address on this machine, for terminusd only. Each board also carries Relic's public address
 // (its RELIC_PUBLIC_URL), and the pane and the agents use that one.
@@ -27,6 +28,21 @@ export const board = async (id: string): Promise<Board | null> => (/^[a-z0-9]{12
 
 /** Everything on a board, for the agent beside it. A board bigger than 2,000 objects comes as its first 2,000. */
 export async function contents(id: string): Promise<{ seq: number; objects: any[] }> { return ask(`/boards/${id}/objects?limit=2000`, undefined, 700); }
+
+let facesAt = 0;
+/** Gives each agent on Relic its crew portrait, the first time Relic knows it. One that has a picture keeps it. */
+export async function giveFaces(): Promise<string[]> {
+  if (Date.now() - facesAt < 60_000) return [];
+  facesAt = Date.now();
+  const given: string[] = [];
+  for (const a of (await ask('/agents')).agents) {
+    const jpg = a.avatar?.type === 'image' ? null : face(String(a.name).toLowerCase().replace(/\s*\(.*$/, '')); // "Lee (newsite)" is Lee
+    if (!jpg) continue;
+    const r = await fetch(`${RELIC}/api/v1/agents/${encodeURIComponent(a.name)}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json', 'X-Relic-Session': 'terminus', 'X-Relic-Device': 'Terminus' }, body: JSON.stringify({ avatar: 'data:image/jpeg;base64,' + jpg.toString('base64') }), signal: AbortSignal.timeout(4000) });
+    if (r.ok) given.push(a.name);
+  }
+  return given;
+}
 
 /** What the chat's agent is told when the board's content can't be fetched in time. */
 export function boardNote(b: Board, agent: string): string {

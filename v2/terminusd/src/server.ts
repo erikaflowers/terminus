@@ -790,6 +790,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         const selected = Array.isArray(body.selected) ? body.selected.slice(0, 500).map(String).filter((r: string) => /^[a-z0-9]{1,16}$/.test(r)) : [];
         try { const b = await relic.board(String(body.board)); if (b) viewing.set(chatKey(s), { dir: '', path: '', editing: false, board: b, selected, at: Date.now() }); }
         catch (e: any) { return json(res, { error: e.message }, 502); }
+        void relic.giveFaces().then((n) => { if (n.length) log(`portraits given on Relic: ${n.join(', ')}`); }, () => { /* Relic is down, or next time */ });
         return json(res, { ok: true });
       }
       const dir = body.path ? projectDirOf(String(body.dir ?? '')) : null;
