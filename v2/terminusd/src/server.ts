@@ -171,6 +171,7 @@ function transcriptFor(s: ClaudeSession): Transcript | undefined {
   let t = transcripts.get(s.id);
   if (!t || t.path !== s.transcript) { t = new Transcript(s.transcript); transcripts.set(s.id, t); }
   t.update();
+  t.settle(s.startedAt ?? 0, s.status === 'idle' && !s.waiting && !s.menu);
   return t;
 }
 

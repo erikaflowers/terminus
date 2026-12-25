@@ -52,7 +52,7 @@ const tidy = (p: unknown) => (typeof p === 'string' ? p.replace(home, '~') : '')
 export const peers = { who: (_: { pid?: number; title?: string }): { agent: string; agentKey: string } | undefined => undefined };
 const PEER_RE = /<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>/;
 // Claude Code writes the tag's attributes differently when a message joins the queue and when it leaves it.
-const bodyOf = (raw: string) => raw.match(PEER_RE)?.[2].trim().slice(0, 1000);
+const bodyOf = (raw: string) => (raw.match(PEER_RE)?.[2] ?? raw).trim().slice(0, 1000);
 function peerMessage(raw: string): { from: string; key?: string; text: string } | null {
   const m = raw.match(PEER_RE);
   if (!m) return null;
@@ -138,7 +138,7 @@ export class Transcript {
   update(): boolean {
     let size: number;
     try { size = statSync(this.path).size; } catch { return false; }
-    if (size < this.offset) { this.offset = 0; this.partial = ''; this.dec = new StringDecoder('utf8'); this.cmd = null; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
+    if (size < this.offset) { this.offset = 0; this.partial = ''; this.dec = new StringDecoder('utf8'); this.cmd = null; this.taken = 0; this.events = []; this.meta = { prs: [], files: [], links: [], touched: {} }; }
     if (size === this.offset) return false;
     const fd = openSync(this.path, 'r');
     try {
@@ -157,6 +157,19 @@ export class Transcript {
     if (this.events.length > MAX_EVENTS) this.events.splice(0, this.events.length - MAX_EVENTS);
     this.primed = true;
     return true;
+  }
+
+  private taken = 0;            // messages the agent has taken from its queue, not yet matched to one
+  /** Takes one message off the queue by its text. */
+  private unqueue(raw: string): boolean {
+    const q = this.meta.queue ?? [], b = bodyOf(raw), i = q.findIndex((x) => x.raw === b);
+    if (i >= 0) q.splice(i, 1);
+    return i >= 0;
+  }
+  /** Claude Code's queue lives in its process and empties when the agent is idle. A message older than either was read or is gone, even if the file never said so. */
+  settle(startedAt: number, idle: boolean) {
+    const since = Math.max(startedAt, idle ? Date.now() - 15_000 : 0);
+    if (this.meta.queue?.length) this.meta.queue = this.meta.queue.filter((x) => !(Date.parse(x.t) < since));
   }
 
   /** Everything read since the last drain, for the archive. eid = the record's uuid + its place in that record. */
@@ -186,10 +199,10 @@ export class Transcript {
         if (d.operation === 'enqueue') {
           const p = peerMessage(c);
           if (p) q.push({ t, text: clip(p.text, 4000), mine: true, peer: { from: p.from, key: p.key }, raw: bodyOf(c) });
-          else q.push({ t, text: redact(clip(c, 600)), mine: !/^(<(task-notification|system-reminder|local-command)|\[Cross-session )/.test(c.trim()) });
+          else q.push({ t, text: redact(clip(c, 600)), mine: !/^(<(task-notification|system-reminder|local-command)|\[Cross-session )/.test(c.trim()), raw: bodyOf(c) });
         }
-        else if (d.operation === 'dequeue') q.shift();
-        else if (d.operation === 'remove') { const i = q.findIndex((x) => c && (x.raw ? bodyOf(c) === x.raw : c.startsWith(x.text.slice(0, 40)))); q.splice(i >= 0 ? i : 0, 1); }
+        else if (d.operation === 'dequeue') this.taken++; // doesn't say which one: the next record does
+        else if (d.operation === 'remove') { if (c) this.unqueue(c); else q.shift(); }
         if (q.length > 20) q.splice(0, q.length - 20);
         return;
       }
@@ -214,6 +227,10 @@ export class Transcript {
     if (d.gitBranch) m.branch = d.gitBranch;
     if (t) m.lastAt = t;
     const msg = d.message ?? {};
+    if (this.taken) {
+      if (d.type === 'assistant') { m.queue?.splice(0, this.taken); this.taken = 0; } // read, but its record looked different
+      else for (const c of typeof msg.content === 'string' ? [msg.content] : (msg.content ?? []).map((b: any) => b?.text)) if (this.taken && c && this.unqueue(c)) this.taken--;
+    }
     if (d.type === 'assistant' && msg.model && msg.model !== '<synthetic>') m.model = msg.model;
 
     if (d.isCompactSummary) {
