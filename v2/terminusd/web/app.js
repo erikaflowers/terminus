@@ -332,7 +332,9 @@ function groups() {
 // first, then whoever did something most recently. Rows are keyed and glide to new places (FLIP), and
 // the list never reorders while the pointer is over it, so nothing jumps under a click.
 const PINS = 'terminus.pins';
-const pinKey = (s) => s.tmux || s.id;              // tmux name survives /clear (new session id)
+// The tmux name survives /clear (new session id). Two chats can share one: only the one the server
+// files under that name (chat 'tmux:<name>') goes by it, so every row's key is its own.
+const pinKey = (s) => (s.tmux && (!s.chat || s.chat === 'tmux:' + s.tmux) ? s.tmux : s.id);
 const pins = () => { try { return JSON.parse(localStorage.getItem(PINS) || '[]'); } catch { return []; } };
 function togglePin(s) {
   const L = pins(), k = pinKey(s), i = L.indexOf(k);
@@ -377,7 +379,11 @@ function renderNav(force) {
   for (const s of rest) want.push({ s });
   if (off.length) want.push({ label: 'Offline' });
   for (const s of off) want.push({ s });
-  const old = new Map([...nav.querySelectorAll('[data-k]')].map((el) => [el.dataset.k, el]));
+  const old = new Map();
+  for (const el of nav.querySelectorAll('[data-k]')) {
+    if (old.has(el.dataset.k)) el.remove(); // never two rows for one key: the extra would stay for good
+    else old.set(el.dataset.k, el);
+  }
   const first = new Map([...old].map(([k, el]) => [k, el.getBoundingClientRect().top]));
   const els = want.map((w) => {
     const k = w.label ? 'label:' + w.label : 'row:' + pinKey(w.s);
