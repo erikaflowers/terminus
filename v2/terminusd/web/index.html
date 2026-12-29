@@ -12,7 +12,7 @@
   window.BASE = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
   // Skin: the server holds the choice (/api/prefs); this local copy only avoids a flash before it answers.
   (function () { var k; try { k = localStorage.getItem('terminus.skin'); } catch (e) {} document.documentElement.dataset.skin = k || 'bauhaus'; })();
-  document.write('<link rel="stylesheet" href="' + BASE + 'app.css"><link rel="stylesheet" href="' + BASE + 'skins.css"><link rel="stylesheet" href="' + BASE + 'phone.css">');
+  document.write('<link rel="stylesheet" href="' + BASE + 'app.css"><link rel="stylesheet" href="' + BASE + 'skins.css"><link rel="stylesheet" href="' + BASE + 'orbital.css"><link rel="stylesheet" href="' + BASE + 'phone.css">');
 </script>
 </head>
 <body>

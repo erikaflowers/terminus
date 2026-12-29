@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 const DIR = join(homedir(), '.terminus');
 const FILE = join(DIR, 'prefs.json');
 
-export const SKINS = ['bauhaus', 'bauhaus-night', 'warm-earth'] as const;
+export const SKINS = ['bauhaus', 'bauhaus-night', 'orbital', 'orbital-night', 'warm-earth'] as const;
 export interface Prefs { skin: (typeof SKINS)[number] }
 const DEFAULTS: Prefs = { skin: 'bauhaus' };
 

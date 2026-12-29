@@ -4,6 +4,7 @@
 
 import { execFile } from 'node:child_process';
 import * as relic from './relic.ts';
+import * as contribute from './contribute.ts';
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import * as archive from './archive.ts';
@@ -273,8 +274,9 @@ const STATIC: Record<string, string> = {
   '/': 'index.html', '/index.html': 'index.html',
   '/app.js': 'app.js', '/composer.js': 'composer.js', '/aside.js': 'aside.js', '/cache.js': 'cache.js', '/board.js': 'board.js', '/factory.js': 'factory.js', '/forms.js': 'forms.js', '/pad.js': 'pad.js', '/docpane.js': 'docpane.js', '/hopper.js': 'hopper.js', '/resize.js': 'resize.js', '/shell.js': 'shell.js', '/phone.js': 'phone.js', '/phone.css': 'phone.css',
   '/vendor/xterm.js': 'vendor/xterm.js', '/vendor/xterm.css': 'vendor/xterm.css', '/vendor/addon-fit.js': 'vendor/addon-fit.js', '/vendor/addon-web-links.js': 'vendor/addon-web-links.js', '/vendor/addon-unicode-graphemes.js': 'vendor/addon-unicode-graphemes.js',
-  '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/boot.js': 'boot.js',
+  '/act.js': 'act.js', '/app.css': 'app.css', '/skins.css': 'skins.css', '/orbital.css': 'orbital.css', '/boot.js': 'boot.js',
   '/fonts/geist.woff2': 'fonts/geist.woff2', '/fonts/geist-mono.woff2': 'fonts/geist-mono.woff2',
+  ...Object.fromEntries(['figtree-var', 'inter-var', 'jetbrains-mono-400', 'jetbrains-mono-700', 'courier-prime-700'].map((f) => [`/fonts/${f}.woff2`, `fonts/${f}.woff2`])),
 };
 const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', woff2: 'font/woff2' };
 
@@ -323,6 +325,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   if (path === '/api/relic/boards' && req.method === 'GET') {
     return void relic.boards().then((boards) => json(res, { boards }), (e) => json(res, { error: e.message }, 502));
   }
+  if (path === '/api/relic/contribute') return json(res, contribute.status(url.searchParams.get('board') ?? ''));
   if (path === '/api/host') {
     return json(res, {
       host: HOST, scannedAt, providers: providerStatus, portraits: portraitKeys(),
@@ -804,6 +807,13 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       try { const b = await relic.newBoard(name); log(`relic board made: ${b.id}`); return json(res, { board: b }); }
       catch (e: any) { return json(res, { error: e.message }, 502); }
     }
+    if (path === '/api/relic/contribute') {
+      const id = String(body.board ?? '');
+      if (!/^[a-z0-9]{12}$/.test(id)) return json(res, { error: 'no such board' }, 400);
+      const r = await contribute.change(id, String(body.op ?? ''));
+      log(`contribute ${id} ${body.op}${r.removed === undefined ? '' : `: ${r.removed} removed, ${r.kept} kept`}`);
+      return json(res, { ok: true, ...r, ...contribute.status(id) });
+    }
     if (path === '/api/hopper') {
       const p = body.project;
       if (!validProject(p)) return json(res, { error: 'bad project' }, 400);
@@ -865,6 +875,21 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
 try { const r = backfill(listClaude(listPanes())); if (r.convs) console.log(`archive: took in ${r.convs} conversations in ${r.ms} ms`); } catch (e) { console.error('backfill failed', e); }
 scan();
 setInterval(scan, 2000);
+
+// Agents that add to a board on their own (contribute.ts), for the boards open beside a chat right now.
+Object.assign(contribute.host, {
+  changed: (board: string) => broadcast('contribute', { board }),
+  log: (s: string) => console.log(`${new Date().toISOString()} ${s}`),
+  chat: (key: string) => archive.latest(key, 200).filter((e) => e.kind === 'user' || e.kind === 'assistant').slice(-6).map((e: any) => `${e.kind === 'user' ? 'ALLISON' : 'YOU'}: ${e.text.slice(0, 2500)}`).join('\n\n'),
+});
+setInterval(() => {
+  const open: contribute.Viewer[] = [];
+  for (const s of sessions) {
+    const chat = chatKey(s), w = viewing.get(chat);
+    if (w?.board && Date.now() - w.at < 3 * 60_000) open.push({ board: w.board.id, chat: chatKeyOf(s), agent: s.agent, cwd: s.cwd, busy: state(s) === 'working', at: w.at });
+  }
+  if (open.length) void contribute.tick(open);
+}, contribute.EVERY);
 refreshProviderStatus();
 setInterval(refreshProviderStatus, 5 * 60_000);
 refreshPRs();

@@ -47,12 +47,15 @@ The questions and proposals below are parked until Allison picks them up.
 2. Embedded mode, the board as text, links to stickies, the selection in the agent's line and Relic's Area tool: done, live since 2026-12-24 (Relic `5ee41eb`).
 3. One real working session on a board, with Allison and one agent. What gets in the way decides the rest.
 
-## Agents contribute on their own (plan, 2026-12-25; waiting for Allison's Go)
+## Agents contribute on their own (built 2026-12-29 on Allison's Go; `src/contribute.ts`)
 
-- **When:** she turns it on for one board. After the board has changed and then been quiet for 2 minutes, one agent looks: the one whose chat the board is open beside. At least 5 minutes between looks, and none if nothing changed.
-- **What it sees:** the board as text (`src/outline.ts`) and the last few messages of the chat. It has no tools. It answers with up to three short notes, each placed `near` one of hers, or with none.
-- **Who writes:** Terminus adds them to Relic under that agent's name, so they carry its portrait. It can only add. If she is editing again by then, they wait.
-- **Her controls:** the switch, Undo for the last batch, and a pause by itself when two batches in a row were deleted.
-- **How it runs:** `claude -p` on the Mini, as a separate short run, so the agent's own chat is not interrupted or filled. Waking the chat itself would resend its whole context each time.
-- **Cost, measured on "Terminus 2 Ideas" (9 objects) at API prices:** $0.037 a look with Opus 5.6, $0.022 with Sonnet 5.6, 2 to 5 seconds. The biggest board (1,319 objects) is about 6,000 characters more text, so about a cent more. At most 12 looks an hour.
-- **Hard cap:** $1 a day over all boards, then it stops until the next day and says so.
+- **Switch:** "Lee adds notes", in the line under the board's title. It is per board, off until she turns it on, and saved in `~/.terminus/contribute.json`.
+- **When:** she has changed something and then left the board alone for 2 minutes. The agent whose chat the board is open beside takes one look. At least 5 minutes between looks, at most 12 an hour. No look for deletes, for moving an agent's note, for what other agents write, while that agent is working in its chat, or once the board is closed.
+- **What it sees:** the board as text (`src/outline.ts`), which objects she last worked on, the last few messages of the chat, the first line of its own role, and which of its notes she threw out. It has no tools. It answers with up to three short notes, each placed `near` one of hers, or with none.
+- **Who writes:** Terminus adds them to Relic under that agent's name, so they carry its portrait. It can only add. If she has gone on editing by then, they wait for 30 quiet seconds.
+- **Her controls:** the switch; Undo for the last batch (a note she rewrote or locked stays); and it pauses itself when two batches in a row are gone. "Start again" clears that.
+- **How it runs:** `claude -p` on the Mini, Opus 5.6, in an empty folder with nothing saved, so the agent's own chat is not interrupted or filled. `src/scan.ts` leaves such one-off runs out of the chat list.
+- **Cost, at API prices:** $0.037 a look measured on "Terminus 2 Ideas" (9 objects), 2 to 5 seconds. The biggest board (1,319 objects) adds about a cent.
+- **Hard cap:** $1 a day over all boards. A look counts as $0.15 until its real cost is known, and only starts with that much left, so a crash or a failed look can't go over it.
+- **Limits:** a board bigger than 2,000 objects is read as its first 2,000. A note near something in an area lands outside the area, in the nearest free spot.
+- **Tests:** `TERMINUS_CONTRIBUTE_*` (FILE, CLAUDE, QUIET, GAP, TICK) point it at a stand-in and shorten the waits.

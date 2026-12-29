@@ -118,6 +118,7 @@ export function listClaude(panes: Pane[]): ClaudeSession[] {
     let d: any;
     try { d = JSON.parse(readFileSync(join(SESSIONS_DIR, f), 'utf8')); } catch { continue; }
     if (!d?.pid || !d?.sessionId || !alive(d.pid)) continue;
+    if (d.entrypoint === 'sdk-cli') continue; // a one-off `claude -p`: nobody to talk to, and not a chat
     const tm = typeof d.tmux === 'string' ? d.tmux : '';
     const paneId = tm.includes('.') ? tm.slice(tm.lastIndexOf('.') + 1) : undefined;
     const pane = panes.find((p) => p.paneId === paneId);

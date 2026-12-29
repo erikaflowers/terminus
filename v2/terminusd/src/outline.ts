@@ -58,7 +58,7 @@ function nest(boxes: Obj[]): { inside: Map<string, Obj[]>; loose: Set<string> } 
   return { inside, loose };
 }
 
-export function outline(b: Board, seq: number, objects: Obj[], opts: { agent: string; selected?: string[]; seen?: Seen; full: boolean; docs: string }): { text: string; seen: Seen } {
+export function outline(b: Board, seq: number, objects: Obj[], opts: { agent: string; selected?: string[]; seen?: Seen; full: boolean; docs: string; look?: boolean /* only to read, by contribute.ts: no calls or links */ }): { text: string; seen: Seen } {
   const shown = objects.filter((o) => !o.hidden);
   const boxes = shown.filter((o) => o.type !== 'connector' && o.abs), arrows = shown.filter((o) => o.type === 'connector');
   const refOf = new Map<string, string>(); for (const o of shown) { refOf.set(o.id, o.ref); refOf.set(o.ref, o.ref); }
@@ -99,6 +99,7 @@ export function outline(b: Board, seq: number, objects: Obj[], opts: { agent: st
     if (dropped) out.push(`${dropped} more objects are not listed here.`);
   }
 
+  if (opts.look) return { text: out.join('\n'), seen: { board: b.id, seq, objects: now } };
   const api = b.url.replace('/b/', '/api/v1/boards/');
   out.push(`To point at an object in your reply, link it in Markdown with your own words, like [the wizard idea](${b.url}#o=REF): she clicks it and the pane goes there. Positions, sizes and full text: GET ${api}/objects (or /summary first on a big board). `);
   out.push(`${INVITE} Send "X-Relic-Agent: ${opts.agent}" with every write; ${opts.docs} has the calls.`);

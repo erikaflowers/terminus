@@ -1,0 +1,182 @@
+/* Orbital Brutalism, the Zero Vector brand's design system, as two Terminus skins. The source is the
+   orbital-brutalism repo (DESIGN.md, section 7 for apps): change the system there, then here. The colours
+   are its adapters/terminus.css. Black and white carry everything; pink = your turn, green = working,
+   orange = the system talking, red = stop, and nothing else gets a colour. */
+
+@font-face { font-family: 'Figtree'; src: url('fonts/figtree-var.woff2') format('woff2'); font-weight: 300 900; font-display: swap; }
+@font-face { font-family: 'Inter'; src: url('fonts/inter-var.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-400.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+@font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+@font-face { font-family: 'Courier Prime'; src: url('fonts/courier-prime-700.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+
+html[data-skin='orbital'] {
+  color-scheme: light;
+  --bg-primary: #FFFFFF; --bg-secondary: #F4F4F4; --bg-tertiary: #EBEBEB; --bg-card: #FFFFFF;
+  --text-primary: #000000; --text-secondary: #333333; --text-muted: #666666;
+  --border: #000000; --border-light: #D4D4D4;
+  /* accent = selection, which is ink in this system. Pink is --attn: your turn. */
+  --accent: #000000; --accent-bg: #EBEBEB; --accent-ink: #000000; --accent-line: #000000;
+  --on-accent: #FFFFFF; --on-accent-dim: #CCCCCC;
+  --btn-bg: #000000; --btn-fg: #FFFFFF; --input-bg: #FFFFFF;
+  /* On the black sidebar the selected row is white, so the sidebar needs its own accent: see below. */
+  --sidebar-bg: #000000; --sidebar-text: #FFFFFF; --sidebar-muted: #999999; --sidebar-border: #6E6E6E;
+  --sidebar-hover: #1F1F1F; --sidebar-text2: #CCCCCC;
+  --sidebar-attn: #FF23FC; --sidebar-live: #00FF80; --sidebar-info: #FFFFFF; --sidebar-info-bg: #1F1F1F;
+  --live: #00FF80; --live-ring: #000000; --live-ring0: #000000;
+  --attn: #FF23FC; --attn-ring: #000000; --attn-ring0: #000000;
+  --idle: #666666; --slow: #FFAA00; --warm: #8A5A00;
+  --success: #007A3D; --success-bg: #DEFFEE; --success-ink: #007A3D; --success-tint: #DEFFEE;
+  --error: #C92200; --error-bg: #FFE9E3; --error-ink: #C92200; --error-line: #C92200; --error-tint: #FFE9E3;
+  --warning: #8A5A00; --warning-bg: #FFF1D1; --warning-ink: #8A5A00; --warning-line: #8A5A00; --warning-tint: #FFAA00; --warning-soft: #FFF1D1; --warning-mid: #8A5A00;
+  /* Modes and information are not states, so they get no colour of their own. */
+  --info: #000000; --info-ink: #000000; --info-tint: #F4F4F4;
+  --auto-tint: #F4F4F4; --auto-line: #000000; --auto-ink: #000000;
+  --plan-tint: #F4F4F4; --plan-line: #000000; --plan-ink: #000000;
+  --shell: #000000; --shell-ring: rgba(0,0,0,.14);
+  --code-bg: #000000; --code-fg: #E6E6E6;
+  --term-bg0: #000000; --term-fg0: #E6E6E6; --term-head: #111111; --term-key: #1F1F1F; --term-key-line: #6E6E6E; --term-dim: #999999; --term-border: #000000;
+  --shadow-rgb: 0,0,0;
+  --round: 0;
+  --font-heading: 'Figtree', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-body: 'Inter', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+html[data-skin='orbital-night'] {
+  color-scheme: dark;
+  --bg-primary: #000000; --bg-secondary: #111111; --bg-tertiary: #1F1F1F; --bg-card: #000000;
+  --text-primary: #E6E6E6; --text-secondary: #CCCCCC; --text-muted: #999999;
+  --border: #6E6E6E; --border-light: #2E2E2E;
+  --accent: #FFFFFF; --accent-bg: #1F1F1F; --accent-ink: #FFFFFF; --accent-line: #6E6E6E;
+  --on-accent: #000000; --on-accent-dim: #333333;
+  --btn-bg: #FFFFFF; --btn-fg: #000000; --input-bg: #000000;
+  --sidebar-bg: #000000; --sidebar-text: #FFFFFF; --sidebar-muted: #999999; --sidebar-border: #6E6E6E;
+  --sidebar-hover: #1F1F1F; --sidebar-text2: #CCCCCC;
+  --sidebar-attn: #FF23FC; --sidebar-live: #00FF80; --sidebar-info: #FFFFFF; --sidebar-info-bg: #1F1F1F;
+  --live: #00FF80; --live-ring: #4A4A4A; --live-ring0: #4A4A4A;
+  --attn: #FF23FC; --attn-ring: #FFFFFF; --attn-ring0: #FFFFFF;
+  --idle: #999999; --slow: #FFAA00; --warm: #FFAA00;
+  --success: #00FF80; --success-bg: #00301A; --success-ink: #00FF80; --success-tint: #00301A;
+  --error: #FF5B3A; --error-bg: #360D00; --error-ink: #FF5B3A; --error-line: #FF5B3A; --error-tint: #360D00;
+  --warning: #FFAA00; --warning-bg: #2E1F00; --warning-ink: #FFAA00; --warning-line: #FFAA00; --warning-tint: #2E1F00; --warning-soft: #2E1F00; --warning-mid: #FFAA00;
+  --info: #FFFFFF; --info-ink: #FFFFFF; --info-tint: #111111;
+  --auto-tint: #111111; --auto-line: #6E6E6E; --auto-ink: #FFFFFF;
+  --plan-tint: #111111; --plan-line: #6E6E6E; --plan-ink: #FFFFFF;
+  --shell: #FFFFFF; --shell-ring: rgba(255,255,255,.18);
+  --code-bg: #111111; --code-fg: #E6E6E6;
+  --term-bg0: #000000; --term-fg0: #E6E6E6; --term-head: #111111; --term-key: #1F1F1F; --term-key-line: #6E6E6E; --term-dim: #999999; --term-border: #6E6E6E;
+  --shadow-rgb: 0,0,0;
+  --round: 0;
+  --font-heading: 'Figtree', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-body: 'Inter', -apple-system, 'Helvetica Neue', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+}
+
+/* The black sidebar in the light skin: its selected row is a white block. */
+html[data-skin='orbital'] .sidebar { --accent: #FFFFFF; --on-accent: #000000; --on-accent-dim: #333333; }
+
+/* Below, "O" is either skin: html[data-skin^='orbital']. */
+
+/* ── Type ── */
+html[data-skin^='orbital'] { --font-system: 'Courier Prime', 'Courier New', monospace; --shadow-hard: 4px 4px 0 var(--ink); --ink: #000000; --you-ink: #A800A5; }
+html[data-skin='orbital-night'] { --ink: #FFFFFF; --you-ink: #FF23FC; }
+html[data-skin^='orbital'] :is(.brand-name, .topnav h1, .modal-head h2, .repo-name, .map h2, .fx h2, .card-title, .fx-dial b, .btn, .dp-title b, .prompt-head, .msg-assistant h1, .msg-assistant h2, .msg-assistant h3) { font-family: var(--font-heading); font-weight: 700; letter-spacing: -0.01em; }
+html[data-skin^='orbital'] :is(.map h2, .fx h2) { color: var(--text-primary); font-size: 18px; }
+html[data-skin^='orbital'] :is(.nav-label, .insp-sec h3, .sub-h, .tool .lbl, .mv-h, .pal-head, .qf-tag, .skins-h, .mob-list h2, .mob-list summary, .focus-k, table.sessions th, .agent-pick .run) { font-family: var(--font-heading); font-size: 12px; font-weight: 700; text-transform: none; letter-spacing: 0; }
+html[data-skin^='orbital'] :is(.insp-sec h3, .sub-h) { color: var(--text-primary); }
+html[data-skin^='orbital'] :is(.ts, .nav-meta, .fx-dial b, .fx-wait, .net, .kv dd, .statusbar) { font-variant-numeric: tabular-nums; }
+/* The system's voice: what the machine did, and when. */
+html[data-skin^='orbital'] :is(.work-t, .work-meta, .divider, .marker, .chat-top, .spin-txt, .composer-hint, .session-bar) { font-family: var(--font-system); font-weight: 700; font-size: 12.5px; }
+
+/* ── No corners, no soft shadows. A hard shadow means "this floats". ── */
+html[data-skin^='orbital'] :is(.pill, .svc, .st, .fx-kind, .marker, .jump, .mission-chip, .tmission, .nav-out, .ask-seg, .ask-cmd, .nav-n, .light, .net-dot, .m-dot, .skin-sw, .work-mark, .dot, .avatar, .avatar img, .meter, .fx-bar, .col-grip::after, .nav-item .nav-n:not(:empty)) { border-radius: 0; }
+html[data-skin^='orbital'] :is(.composer, .card:hover, .term) { box-shadow: none; }
+html[data-skin^='orbital'] .card:hover { transform: none; background: var(--bg-tertiary); }
+html[data-skin^='orbital'] :is(.popover, .palette, .jump, .syncbar) { border: 1px solid var(--ink); box-shadow: var(--shadow-hard); }
+html[data-skin^='orbital'] .modal { border: 2px solid var(--ink); box-shadow: 6px 6px 0 var(--ink); }
+html[data-skin^='orbital'] .hp-item.dragging { box-shadow: var(--shadow-hard); }
+html[data-skin^='orbital'] .mission-view { border-left: 2px solid var(--ink); box-shadow: none; }
+
+/* ── State is a shape first: a block stepping round a tile (working), a pink diamond (your turn), a hollow
+      square (idle), a flat line (offline). ── */
+html[data-skin^='orbital'] .dot.working, html[data-skin^='orbital'] .work.live .work-mark { background: linear-gradient(var(--live), var(--live)) 0 0 / 50% 50% no-repeat #000000; border-color: transparent; box-shadow: none; animation: ob-orbit 1.6s steps(1) infinite; }
+html[data-skin='orbital-night'] .dot.working, html[data-skin='orbital-night'] .work.live .work-mark, html[data-skin^='orbital'] .sidebar .dot.working { background-color: #4A4A4A; }
+@keyframes ob-orbit { 0% { background-position: 0 0; } 25% { background-position: 100% 0; } 50% { background-position: 100% 100%; } 75% { background-position: 0 100%; } }
+html[data-skin^='orbital'] .dot { width: 12px; height: 12px; }
+html[data-skin^='orbital'] .avatar .dot { width: 12px; height: 12px; right: -5px; bottom: -4px; border-width: 0; outline: 2px solid var(--sidebar-bg); }
+html[data-skin^='orbital'] :is(.topnav, .card, .attn, .c-agent, .c-agents, .fx, .mob-list) .avatar .dot { outline-color: var(--bg-card); }
+html[data-skin^='orbital'] .nav-item.active .avatar .dot { outline-color: var(--accent); }
+html[data-skin^='orbital'] .dot.waiting { background: var(--attn); box-shadow: none; transform: rotate(45deg) scale(.86); animation: none; }
+html[data-skin^='orbital'] .dot.idle { background: var(--bg-card); box-shadow: inset 0 0 0 2px var(--idle); }
+html[data-skin^='orbital'] .sidebar .dot.idle { background: #000000; box-shadow: inset 0 0 0 2px #999999; }
+html[data-skin^='orbital'] .nav-item.active .dot.idle { background: #FFFFFF; box-shadow: inset 0 0 0 2px #666666; }
+html[data-skin^='orbital'] .dot.offline, html[data-skin^='orbital'] .avatar .dot.offline { border: 0; background: linear-gradient(#999999, #999999) 0 50% / 100% 2px no-repeat #000000; }
+html[data-skin^='orbital'] .work-mark { width: 10px; height: 10px; }
+html[data-skin^='orbital'] .work[open] .work-mark { transform: none; }
+@media (prefers-reduced-motion: reduce) { html[data-skin^='orbital'] :is(.dot, .work-mark) { animation: none !important; } }
+
+/* A slow line or a stalled helper is the system talking, not your turn. */
+html[data-skin^='orbital'] :is(.net-dot.fair, .light.warn, .mission.stall .m-dot) { background: #FFAA00; }
+
+/* ── Your turn is pink, and the one loud thing on the screen ── */
+html[data-skin^='orbital'] .fx-dial.hot { background: var(--attn); border-color: #000000; }
+html[data-skin^='orbital'] .fx-dial.hot :is(b, span, i) { color: #000000; }
+html[data-skin^='orbital'] :is(.pill.waiting, .fx-kind.prompt, .hp-badge.sug) { background: var(--attn); color: #000000; font-weight: 700; }
+html[data-skin^='orbital'] .pill.working { background: #000000; color: var(--live); font-weight: 700; }
+html[data-skin='orbital-night'] .pill.working { background: #1F1F1F; }
+html[data-skin^='orbital'] :is(.prompt-card, .qform, .attn.waiting) { background: var(--bg-card); border: 2px solid var(--attn); }
+html[data-skin^='orbital'] .fx-form .qform { border: 0; }
+html[data-skin^='orbital'] .fx-item.prompt { background: var(--bg-card); border: 2px solid var(--attn); }
+html[data-skin^='orbital'] :is(.prompt-state, .mob-st.waiting, .mob-list h2.hot) { color: var(--you-ink); }
+html[data-skin^='orbital'] :is(table.sessions tr.waiting, .mob-row.waiting) { background: var(--bg-card); box-shadow: inset 0 0 0 2px var(--attn); }
+html[data-skin^='orbital'] .prompt-opts .btn:not(.ghost), html[data-skin^='orbital'] .fx-item.prompt .fx-acts .btn:not(.ghost), html[data-skin^='orbital'] .qf-acts .btn:not(.ghost) { background: var(--attn); color: #000000; }
+/* A side question isn't your turn; it only goes somewhere else. */
+html[data-skin^='orbital'] .composer.side { background: var(--bg-card); border: 1px dashed var(--ink); box-shadow: none; }
+html[data-skin^='orbital'] :is(.composer.side #send, .ask-seg button[data-as=side].on) { background: var(--btn-bg); color: var(--btn-fg); border-color: var(--btn-bg); }
+html[data-skin^='orbital'] :is(.aside-note, .msg-aside) { background: var(--bg-secondary); border: 1px dashed var(--border); border-radius: 0; }
+html[data-skin^='orbital'] .msg-aside .as-q b { color: var(--text-primary); }
+
+/* ── Rows and frames: hairlines between things in a list, black edges round panes and controls ── */
+html[data-skin^='orbital'] :is(.fx-item, .card) { border-left: 1px solid var(--border); }
+html[data-skin^='orbital'] .fx-item.prompt { border-left: 2px solid var(--attn); }
+html[data-skin^='orbital'] :is(.fx-row, .fx-ask, .fx-old, .past-row, .sd-row, .hp-item, .pp, .ph-row, .mission, .queued, .peer, .bd-row, .msg-sent) { border-color: var(--border-light); }
+html[data-skin='orbital'] :is(.card, .fx-item:not(.prompt), .table-wrap, .files) { border-color: var(--border-light); }
+html[data-skin^='orbital'] :is(.fx-row:hover, .mission:hover, .bd-row:hover, .past-row:hover, .entry:hover, table.projects tr[data-p]:hover) { background: var(--bg-tertiary); border-color: var(--border-light); }
+html[data-skin^='orbital'] :is(.fx-row, .fx-ask) + :is(.fx-row, .fx-ask) { margin-top: 0; }
+html[data-skin^='orbital'] :is(.insp-sec, .insp-sec.repo) { border: 0; border-bottom: 1px solid var(--border-light); margin-bottom: 0; background: none; padding: 14px 2px; }
+html[data-skin^='orbital'] .inspector { background: var(--bg-primary); }
+html[data-skin^='orbital'] .fx-dial { border-color: var(--border); padding: 12px 14px; }
+html[data-skin^='orbital'] .fx-dial b { font-size: 28px; line-height: 1.05; }
+html[data-skin^='orbital'] .meter { background: var(--border-light); border: 0; }
+
+/* ── Chosen is a flip to ink, never a tint or a stripe ── */
+html[data-skin^='orbital'] .pal-item.sel { background: var(--ink); outline: 0; }
+html[data-skin^='orbital'] .pal-item.sel :is(.pal-label, .pal-desc) { color: var(--bg-primary); }
+html[data-skin^='orbital'] .hp-item.sel { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+html[data-skin^='orbital'] .skin-opt.on, html[data-skin^='orbital'] .skin-opt.on i { background: var(--ink); color: var(--bg-primary); }
+html[data-skin^='orbital'] .agent-pick.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+html[data-skin^='orbital'] .nav-item { font-weight: 500; }
+html[data-skin^='orbital'] .nav-item.active { font-weight: 700; margin-right: -10px; width: calc(100% + 10px); } /* the white block runs into the page */
+html[data-skin^='orbital'] .nav-item.active .sub { font-weight: 400; }
+html[data-skin^='orbital'] .nav-item:not(.active) .nav-n:not(:empty) { background: var(--attn); color: #000000; font-weight: 700; }
+html[data-skin^='orbital'] .nav-item.active .nav-n:not(:empty) { background: #000000; color: #FFFFFF; }
+html[data-skin='orbital-night'] .nav-item.active :is(.sub, .nav-meta) { color: #333333; }
+
+/* ── Chat ── */
+html[data-skin^='orbital'] .msg-user { background: var(--bg-card); border: 1px solid var(--border); }
+html[data-skin^='orbital'] .msg-assistant { line-height: 1.6; }
+html[data-skin^='orbital'] :is(.work, .tool) { border-color: var(--border-light); background: none; }
+html[data-skin^='orbital'] .composer:focus-within { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+
+/* ── Buttons and links ── */
+html[data-skin^='orbital'] .btn { border: 1px solid var(--btn-bg); }
+html[data-skin^='orbital'] .btn.ghost { border-color: var(--border); color: var(--text-primary); }
+html[data-skin^='orbital'] .btn:not(:disabled):hover { filter: none; background: var(--live); border-color: #000000; color: #000000; }
+html[data-skin^='orbital'] .btn.ghost:not(:disabled):hover, html[data-skin^='orbital'] .icon-btn:hover { background: var(--ink); border-color: var(--ink); color: var(--bg-primary); }
+html[data-skin^='orbital'] .btn:not(:disabled).armed { background: #FF3B14; border-color: #000000; color: #000000; }
+html[data-skin^='orbital'] .msg-assistant a:not(.board-link) { color: var(--text-primary); font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+html[data-skin^='orbital'] .msg-assistant a:not(.board-link):hover { background: var(--live); color: #000000; }
+html[data-skin^='orbital'] :focus-visible { outline: 2px solid #FFAA00; outline-offset: 1px; box-shadow: 0 0 0 5px var(--ink); }
+html[data-skin^='orbital'] .sidebar :focus-visible { box-shadow: none; }
+html[data-skin^='orbital'] :is(textarea, input):focus-visible { outline: 0; box-shadow: none; }
+html[data-skin^='orbital'] :is(textarea, input) { caret-color: var(--attn); }

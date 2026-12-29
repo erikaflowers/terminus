@@ -10,14 +10,14 @@ import { face } from './portraits.ts';
 const RELIC = (process.env.TERMINUS_RELIC ?? 'http://127.0.0.1:5198').replace(/\/+$/, '');
 export const RELIC_DOCS = '~/claude projects/relic/whiteboard/server/API.md';
 
-export interface Board { id: string; name: string; url: string; folder: string | null; editedAt: string; editedBy: string; objects: number }
-const slim = (b: any): Board => ({ id: b.id, name: String(b.name ?? '').replace(/\s+/g, ' ').slice(0, 120), url: b.url, folder: b.folder?.path ?? null, editedAt: b.editedAt, editedBy: b.editedBy?.name ?? '', objects: b.objectCount ?? 0 });
+export interface Board { id: string; name: string; url: string; seq: number; folder: string | null; editedAt: string; editedBy: string; objects: number }
+const slim = (b: any): Board => ({ id: b.id, name: String(b.name ?? '').replace(/\s+/g, ' ').slice(0, 120), url: b.url, seq: b.seq ?? 0, folder: b.folder?.path ?? null, editedAt: b.editedAt, editedBy: b.editedBy?.name ?? '', objects: b.objectCount ?? 0 });
 
-async function ask(path: string, body?: unknown, ms = 4000): Promise<any> {
+async function ask(path: string, body?: unknown, ms = 4000, agent?: string): Promise<any> {
   let r: Response;
-  // Only her own clicks write through here, so they are recorded as hers. Agents write to Relic themselves.
+  // Her own clicks are recorded as hers. Agents write to Relic themselves, except the notes contribute.ts adds under their name.
   try {
-    r = await fetch(RELIC + '/api/v1' + path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json', 'X-Relic-Session': 'terminus', 'X-Relic-Device': 'Terminus' } : {}, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
+    r = await fetch(RELIC + '/api/v1' + path, { method: body ? 'POST' : 'GET', headers: body ? { 'Content-Type': 'application/json', ...(agent ? { 'X-Relic-Agent': agent } : { 'X-Relic-Session': 'terminus', 'X-Relic-Device': 'Terminus' }) } : {}, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(ms) });
   } catch { throw new Error('Relic is not running on the host'); }
   if (!r.ok) throw new Error(`Relic answered ${r.status}`);
   return r.json();
@@ -28,6 +28,12 @@ export const board = async (id: string): Promise<Board | null> => (/^[a-z0-9]{12
 
 /** Everything on a board, for the agent beside it. A board bigger than 2,000 objects comes as its first 2,000. */
 export async function contents(id: string): Promise<{ seq: number; objects: any[] }> { return ask(`/boards/${id}/objects?limit=2000`, undefined, 700); }
+
+export const objects = async (id: string, refs: string[]): Promise<any[]> => (refs.length ? (await ask(`/boards/${id}/objects?refs=${refs.join(',')}`)).objects : []);
+/** What happened to each object after a point in the board's history, oldest first. */
+export const changes = async (id: string, since: number): Promise<any[]> => (await ask(`/boards/${id}/changes?since=${since}`)).changes;
+/** One write, all of it or none: as an agent, or as her when none is named. */
+export const batch = (id: string, ops: unknown[], label: string, agent?: string): Promise<{ seq: number; results: any[] }> => ask(`/boards/${id}/batch`, { ops, label }, 8000, agent);
 
 let facesAt = 0;
 /** Gives each agent on Relic its crew portrait, the first time Relic knows it. One that has a picture keeps it. */

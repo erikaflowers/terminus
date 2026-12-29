@@ -1401,9 +1401,11 @@ window.openLauncher = openLauncher;
 const SKINS = [
   { id: 'bauhaus', name: 'Bauhaus', note: 'White, black, primaries', sw: ['#FFFFFF', '#E2231A', '#FFC20E', '#1F4FD8'] },
   { id: 'bauhaus-night', name: 'Bauhaus Night', note: 'The same, after dark', sw: ['#0C0C0D', '#FF4B36', '#FFD23F', '#5B8CFF'] },
+  { id: 'orbital', name: 'Orbital Brutalism', note: 'Zero Vector: ink and four neons', sw: ['#FFFFFF', '#000000', '#FF23FC', '#00FF80'] },
+  { id: 'orbital-night', name: 'Orbital Night', note: 'The same, on black', sw: ['#000000', '#FFFFFF', '#FF23FC', '#00FF80'] },
   { id: 'warm-earth', name: 'Warm Earth', note: 'The original cream and clay', sw: ['#F5EEE6', '#B85C38', '#2C2416', '#4A7C59'] },
 ];
-const THEME_COLOR = { bauhaus: '#0B0B0B', 'bauhaus-night': '#000000', 'warm-earth': '#2C2416' };
+const THEME_COLOR = { bauhaus: '#0B0B0B', 'bauhaus-night': '#000000', orbital: '#000000', 'orbital-night': '#000000', 'warm-earth': '#2C2416' };
 function applySkin(id) {
   if (!SKINS.some((k) => k.id === id)) return;
   document.documentElement.dataset.skin = id;
