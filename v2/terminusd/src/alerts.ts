@@ -211,12 +211,20 @@ export function fromCodex(s: Who, at: number, c: { id: string; title: string; re
 }
 
 /** Its turn is over and its last words ask her something. Go and No-go are offered when that's the only thing asked. */
+/** A locked phone shows about four lines, and an agent asks at the end. So: the question, then what led up to it. */
+export function questionFirst(p: string): string {
+  const tail = (t: string) => { if (t.length <= 700) return t; const e = t.slice(-700), nl = e.indexOf('\n'); return '…' + (nl >= 0 && nl < 300 ? e.slice(nl).trimStart() : e); };
+  // "Go/No-go" alone on a line belongs with the question next to it.
+  p = p.replace(/^(\W*go\s*\/\s*no[- ]?go\W*)\n+(?=\S)/gim, '$1 ').replace(/(\S)\s*\n+(\W*go\s*\/\s*no[- ]?go\W*)$/i, '$1 $2');
+  const lines = p.split('\n'), i = lines.findLastIndex((l) => /\?(?=\s|$)|\bgo\s*(\/|or)\s*no[- ]?go\b/i.test(l));
+  if (i < 0 || lines.slice(0, i + 1).join('\n').length <= 160) return p.length <= 700 ? p : i < 0 ? tail(p) : p.slice(0, 700) + '…';
+  const rest = [lines.slice(0, i).join('\n').trim(), lines.slice(i + 1).join('\n').trim()].filter(Boolean).join('\n\n');
+  return `${cut(lines[i].replace(/^\s*(•|\d+\.)\s+/, ''))}\n\n${tail(rest)}`;
+}
 export function fromWords(s: Who, at: number, text: string): Ask {
   const p = plain(text), asks = (p.match(/\?(?=\s|$)/g) ?? []).length;
   const go = /\bgo\s*(\/|or)\s*no[- ]?go\b/i.test(p) && asks <= 1;
-  let end = p;
-  if (p.length > 700) { end = p.slice(-700); const nl = end.indexOf('\n'); end = '…' + (nl >= 0 && nl < 300 ? end.slice(nl) : end); }
-  return { key: 'w' + hash(s.id, String(at)), sid: s.id, agent: s.agent, at, kind: 'ask', title: `${s.agent} has a question`, body: end.trim(), options: go ? [{ n: '1', label: 'Go' }, { n: '2', label: 'No-go' }] : [], reply: `Reply to ${s.agent}…` };
+  return { key: 'w' + hash(s.id, String(at)), sid: s.id, agent: s.agent, at, kind: 'ask', title: `${s.agent} has a question`, body: questionFirst(p), options: go ? [{ n: '1', label: 'Go' }, { n: '2', label: 'No-go' }] : [], reply: `Reply to ${s.agent}…` };
 }
 export const fromPing = (s: Who, at: number, text: string): Ask => ({ key: 'n' + hash(s.id, String(at), text), sid: s.id, agent: s.agent, at, kind: 'ping', title: s.agent, body: cut(text || 'Pinged you.'), options: [], reply: `Reply to ${s.agent}…` });
 
