@@ -113,3 +113,14 @@ Files: `src/scan.ts` (sessions and panes), `src/transcript.ts` (the only place t
 - **Holds nothing:** window size and an optional host URL in `~/Library/Application Support/Terminus 2/config.json` (`{"url": "…"}`; Help → Settings File…). No Node in the page, no file access.
 - **Build:** `cd v2/app && npm install && node node_modules/electron/install.js && npm run dist` (Apple Silicon DMG, ad-hoc signed, in `dist/`). `dist.sh` builds from a staging copy because electron-builder otherwise walks up into Terminus 1's `package.json`.
 - Separate app id (`dev.matilda.terminus2`) and link scheme from Terminus 1, so both can be installed side by side.
+
+## ios (Terminus for iPhone and iPad)
+
+`v2/ios`: the same idea in Swift, a full-screen web view on the page terminusd serves, over Tailscale. **UI changes need no new build.** How the page behaves inside the app is in `terminusd/web/ios.js`, also served by the host; only the Swift shell needs a rebuild.
+
+- **Adds:** haptics (taps, send, an agent finishing or stopping for her in the open chat); a banner when another agent needs her, tap to open that chat; press and hold the icon for Notes and hopper, New session, Factory; a swipe from the left edge closes whatever is open over the chat, or goes back; the page ends where the keyboard starts, the last words stay above it, and a drag down the chat puts it away; status bar and keyboard follow the skin; the page's `alert()`/`confirm()` as iOS alerts; links open in the site's own app or a Safari sheet; an offline screen with a button to Tailscale that reconnects by itself; `terminus2://session/<id>` links; ⌘N, ⌘0, ⌘1, ⌘R with a keyboard. It reopens the last chat within an hour, and loads the page again after half an hour away if nothing is unsent.
+- **Banners come only while the app is open.** iOS stops an app soon after she leaves it, so alerts on the lock screen need Apple's push service (terminusd would send them). Not built. For the same reason there's no number on the icon: it would be stale.
+- **Holds:** the host address (Settings app → Terminus; empty = the Mini), the last chat's id, the last background color. Chats kept for offline reading are the page's own (`web/cache.js`).
+- **Safety:** only the page itself can talk to the app (not Relic's frame), and only to ask for a haptic, a banner, a color or "something is open". Session ids must be UUIDs. Links with other apps' schemes aren't opened. For a lock on the app, use iOS: hold the icon → Require Face ID.
+- **Build and install:** put `DEVELOPMENT_TEAM = …` in `v2/ios/Local.xcconfig` (not in Git), then `v2/ios/install.sh`. Signed with a development profile, so it stops opening after a year unless it's installed again. Simulator: any iOS 18+ device; `-host http://127.0.0.1:7899/` as a launch argument points it at a test copy.
+- **Known:** on an iPad the clock sits on the dark sidebar in dark text; iOS allows one status bar color.
