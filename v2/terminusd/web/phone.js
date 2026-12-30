@@ -42,7 +42,7 @@ const plain = (t) => String(t).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/
 // ── A chat's header and its tray ──────────────────────────────────────────────
 function phoneTop(s) {
   const r = convo?.repo;
-  $('topnav').innerHTML = `${HOME_BTN}${avatar(s)}<div class="who"><h1>${esc(s.agent)}${codexTag(s)}</h1><div class="sub"><span class="mob-st ${s.state}">${STATE_LABEL[s.state]}</span>${r ? ` · ${r.pinned ? LOCK_SVG + ' ' : ''}${esc(r.name)}` : ''}</div></div>
+  $('topnav').innerHTML = `${HOME_BTN}${avatar(s)}<div class="who"><h1><span class="h-n">${esc(s.agent)}</span>${codexTag(s)}</h1><div class="sub"><span class="mob-st ${s.state}">${STATE_LABEL[s.state]}</span>${r ? ` · ${r.pinned ? LOCK_SVG + ' ' : ''}${esc(r.name)}` : ''}</div></div>
     <button class="icon-btn" id="mob-pad" aria-label="Notes and hopper">${PENCIL}</button><button class="icon-btn" id="mob-tray" aria-label="More">⋯</button>`;
   $('mob-pad').onclick = togglePad;
   $('mob-tray').onclick = () => (Tray.el ? closeTray() : openTray());

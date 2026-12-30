@@ -493,7 +493,7 @@ function tableHTML() {
     let latest, actions = '';
     if (s.state === 'waiting' && s.prompt) {
       const p = dialog(s);
-      latest = `<div class="q">❓ ${esc(p.question)}${s.choice ? ` <code>${esc(s.choice.command || (s.choice.files ?? []).map((f) => f.path).join(', '))}</code>` : ''}</div>`;
+      latest = `<div class="q"><span class="q-i">❓ </span>${esc(p.question)}${s.choice ? ` <code>${esc(s.choice.command || (s.choice.files ?? []).map((f) => f.path).join(', '))}</code>` : ''}</div>`;
       const lk = Act.busy(s.id + ':answer'), ph = Act.phase(s.id + ':answer'), who = rowAnswer[s.id];
       if (!canAnswer(s)) actions = codexOpts(p.opts);
       else actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}${s.choice ? '' : `<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button>`}</div>`;
@@ -778,7 +778,7 @@ function sentNode(e) {
   d.className = 'msg-sent';
   const sid = e.sid || convo?.id;
   const href = (f) => `${BASE}api/sent?sid=${encodeURIComponent(sid)}&path=${encodeURIComponent(f)}`;
-  d.innerHTML = `<div class="sent-head">${e.made ? 'Made a picture' : `📎 Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}`}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
+  d.innerHTML = `<div class="sent-head">${e.made ? 'Made a picture' : `${CLIP_SVG} Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}`}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
     <div class="msg-files">${e.files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${href(f)}" target="_blank" rel="noopener"><img src="${href(f)}" alt="${esc(f.split('/').pop())}" loading="lazy"></a>`
       : /\.md$/i.test(f) ? `<button class="att" data-sentmd="${esc(f)}">📄 <span class="att-n">${esc(f.split('/').pop())}</span></button>`
@@ -987,7 +987,7 @@ function renderTop() {
   if (!s) return;
   if (phone()) return phoneTop(s);
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
-    <div class="who"><h1>${esc(s.agent)}${codexTag(s)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
+    <div class="who"><h1><span class="h-n">${esc(s.agent)}</span>${codexTag(s)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
     <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
     <button class="icon-btn phone-only" onclick="toggleShell()" aria-label="Terminal" title="Terminal: a plain shell on the Mini">&gt;_</button>
@@ -1206,6 +1206,7 @@ function repoHTML(r) {
 }
 // ── Focus: the project this chat is pointed at (server.ts setFocus). Allison's setting, not a guess:
 // once locked, the agent is told it on every message, wherever she types from.
+const CLIP_SVG = '<svg class="clip" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg>';
 const LOCK_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="1.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 let projList = null, projAt = 0;
 async function loadProjList() {

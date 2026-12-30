@@ -600,7 +600,7 @@ function composerHTML(s) {
       <div id="view-only" class="view-only-note"></div>
       <div id="attach" class="attach" hidden></div>
       <form class="composer" id="composer">
-        <button type="button" class="icon-btn attach-btn" id="attach-btn" title="Attach files or photos (or paste, or drop them here)" aria-label="Attach">📎</button><input type="file" id="attach-file" multiple hidden>
+        <button type="button" class="icon-btn attach-btn" id="attach-btn" title="Attach files or photos (or paste, or drop them here)" aria-label="Attach">${CLIP_SVG}</button><input type="file" id="attach-file" multiple hidden>
         <textarea id="msg" rows="1" placeholder="Message ${esc(s?.agent ?? 'the agent')}…" autocomplete="off" spellcheck="true"></textarea>
         <button type="button" class="btn ghost" id="stop" title="Interrupt (Esc)">Stop</button>
         <button type="submit" class="btn" id="send">Send</button>

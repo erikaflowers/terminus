@@ -502,6 +502,7 @@ html[data-net="stale"] .composer-hint::before { content: 'Catching up with the h
 .fx-clear { padding: 28px; text-align: center; color: var(--text-muted); background: var(--bg-card); border: 1px dashed var(--border); border-radius: calc(12px * var(--round)); }
 .fx-item { background: var(--bg-card); border: 1px solid var(--border); border-left: 4px solid var(--c, var(--accent)); border-radius: calc(12px * var(--round)); padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 .fx-item.prompt { background: linear-gradient(var(--warning-bg), var(--bg-card) 60px); }
+.fx-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fx-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .fx-head .avatar { width: 24px; height: 24px; font-size: 12px; }
 .fx-kind { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--bg-secondary); color: var(--text-secondary); }
@@ -621,6 +622,7 @@ html[data-net="stale"] .composer-hint::before { content: 'Catching up with the h
 .att button { width: 20px; height: 20px; border-radius: calc(5px * var(--round)); color: var(--text-muted); flex: none; }
 .att button:hover { background: var(--bg-tertiary); }
 .att .spinner { width: 12px; height: 12px; }
+.clip { display: inline-block; vertical-align: -3px; }
 .attach-btn { width: 32px; height: 32px; align-self: flex-end; border: none; background: none; font-size: 16px; }
 .composer-box.dropping { outline: 2px dashed var(--accent); outline-offset: 2px; }
 .msg-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
