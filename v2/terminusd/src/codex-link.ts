@@ -12,6 +12,7 @@ import { join } from 'node:path';
 const SOCK = process.env.TERMINUS_CODEX_SOCK ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
 const ASKS = new Set(['initialize', 'thread/list', 'account/rateLimits/read', 'model/list',
   'turn/start', 'turn/interrupt', 'thread/compact/start',   // what she says, Stop, /compact
+  'thread/inject_items',                                    // what Claude Code gets from our prompt hook: focus, open document or board
   'thread/resume', 'thread/unsubscribe']);                  // listen to a chat while it has an approval open, then leave
 const TIMEOUT = 10_000;
 

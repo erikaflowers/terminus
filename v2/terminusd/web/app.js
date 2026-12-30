@@ -1214,7 +1214,6 @@ async function loadProjList() {
 function renderFocus(box) {
   if (!box || !convo?.session) return;
   const r = convo.repo, s = convo.session;
-  if (isCodex(s)) { box.innerHTML = box.dataset.html = ''; return; } // setting it does nothing until Codex is told
   if (!projList) loadProjList().then(() => projList && renderFocus(box));
   const sel = r?.pinned ? r.dir : '';
   const recent = r?.candidates ?? [];
@@ -1226,7 +1225,7 @@ function renderFocus(box) {
   if (all.length) opts += `<optgroup label="All projects">${all.map(opt).join('')}</optgroup>`;
   if (sel && !seen.has(sel) && !all.some((c) => c.dir === sel)) opts += opt({ dir: sel, name: r.name });
   const st = r?.pinned
-    ? `Locked${r.focusBy === 'send' ? ' when you sent' : r.focusBy === 'agent' ? ` by ${esc(s.agent)}, at your word` : ''}. ${esc(s.agent)} is told this project on every message, from any app.`
+    ? `Locked${r.focusBy === 'send' ? ' when you sent' : r.focusBy === 'agent' ? ` by ${esc(s.agent)}, at your word` : ''}. ${esc(s.agent)} is told this project on every message${isCodex(s) ? ' you send from Terminus' : ', from any app'}.`
     : `Auto follows where ${esc(s.agent)} works. It locks when you send, or pick one now.`;
   const html = `<div class="insp-sec focus ${r?.pinned ? 'locked' : 'auto'}"><label class="focus-h"><span class="focus-k">${r?.pinned ? LOCK_SVG : ''}Focus</span><select data-focus title="The project this chat is about. The agent is told it with every message.">${opts}</select></label><div class="focus-st">${st}</div></div>`;
   if (box.dataset.html === html || box.contains(document.activeElement)) return;

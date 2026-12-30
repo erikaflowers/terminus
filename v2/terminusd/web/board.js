@@ -100,7 +100,7 @@ async function loadAdd() {
 }
 function drawAdd(r) {
   const el = $('docpane').querySelector('.bd-add'); if (!el) return;
-  if (isCodex(convo?.session)) { addSeen = ''; el.innerHTML = `<span class="bd-say">${esc(convo.session.agent)} runs on Codex, so it can't see this board yet.</span>`; el.hidden = false; return; }
+  if (isCodex(convo?.session)) { addSeen = ''; el.innerHTML = `<span class="bd-say">${esc(convo.session.agent)} sees this board when you send from here. Adding notes on its own is for Claude agents so far.</span>`; el.hidden = false; return; }
   const who = esc(convo?.session?.agent || 'the agent'), n = (k) => `${k} note${k === 1 ? '' : 's'}`;
   const by = r.last && esc(r.last.agent), when = r.last && esc(ago(new Date(r.last.at).toISOString()));
   let say = '', acts = '';

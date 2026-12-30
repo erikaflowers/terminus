@@ -207,7 +207,10 @@ async function editOf(id: string, o: Open) {
 }
 
 export interface Choice { id: string; title: string; reason?: string; cwd?: string; command?: string; files?: { path: string; kind: string; diff: string }[]; options: { n: string; label: string }[] }
-const unwrap = (c: string) => { const m = c.match(/^\S*\/(?:zsh|bash|sh) -l?c '([\s\S]*)'$/); return m ? m[1].replace(/'\\''/g, "'") : c; };
+const unwrap = (c: string) => {
+  const m = c.match(/^\S*\/(?:zsh|bash|sh) -l?c (?:'([\s\S]*)'|"([\s\S]*)")$/);
+  return !m ? c : m[1] !== undefined ? m[1].replace(/'\\''/g, "'") : m[2].replace(/\\(["\\$`])/g, '$1');
+};
 const short = (p: string) => p.replace(/^file:\/\//, '').replace(HOME, '~');
 /** The decisions Terminus can offer for a request, in the terminal's order and with the same meaning. */
 function decisions(o: Open): { label: string; send: unknown }[] {
@@ -254,7 +257,8 @@ export const codexReach = (id: string) => link.ready && (threads.get(id)?.state 
 const next = new Map<string, { model?: string; effort?: string }>(); // picked in Terminus, used from her next message
 const UPLOAD = /@(\/\S*\/\.terminus\/uploads\/\S+\.(?:png|jpe?g|gif|webp))(?=\s|$)/gi;
 
-export async function codexSend(id: string, text: string): Promise<{ added: boolean }> {
+/** `about` goes in just ahead of her message, for the model only: neither the terminal nor the chat here shows it. */
+export async function codexSend(id: string, text: string, about?: () => Promise<string>): Promise<{ added: boolean }> {
   const cmd = text.trim().match(/^\/([a-z][a-z-]*)(?=\s|$)/)?.[1];
   if (cmd === 'compact') { await link.ask('thread/compact/start', { threadId: id }); return { added: false }; }
   if (cmd) throw Object.assign(new Error(`/${cmd} is a command for Codex's own screen. Open the Terminal and type it there.`), { code: 'codex-command' });
@@ -262,6 +266,9 @@ export async function codexSend(id: string, text: string): Promise<{ added: bool
   const pics = [...text.matchAll(UPLOAD)].map((m) => m[1]);
   const words = pics.length ? text.replace(UPLOAD, '').trim() : text;
   const input = [...(words ? [{ type: 'text', text: words, text_elements: [] }] : []), ...pics.map((path) => ({ type: 'localImage', path }))];
+  const say = await about?.();
+  if (say) await link.ask('thread/inject_items', { threadId: id, items: [{ type: 'message', role: 'developer', content: [{ type: 'input_text', text: say }] }] })
+    .catch((e) => console.error(`codex: note not added to ${id.slice(0, 13)}: ${e.message}`)); // her message matters more
   const busy = threads.get(id)?.state === 'active'; // then it joins the job it's on, which keeps its model
   const pick = busy ? undefined : next.get(id);
   try { await link.ask('turn/start', { threadId: id, input, ...pick }); }

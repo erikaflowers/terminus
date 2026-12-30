@@ -18,20 +18,23 @@
 set -u
 api="http://127.0.0.1:${TERMINUS_PORT:-7870}/api/focus"
 pane=${TMUX_PANE:-}
+# Codex runs commands from one background service, so TMUX_PANE there is whichever pane started that service.
+# Its chat id is the one to go by.
+sid=${CODEX_THREAD_ID:-}; [ -n "$sid" ] && pane=
 if [ "${1:-}" = "focus" ]; then
-  [ -n "$pane" ] || { echo "terminus-pad: not inside a tmux chat, so there's no Terminus focus." >&2; exit 1; }
+  [ -n "$pane$sid" ] || { echo "terminus-pad: not inside a tmux chat, so there's no Terminus focus." >&2; exit 1; }
   if [ -n "${2:-}" ]; then
-    body=$(printf '{"pane":"%s","project":"%s","by":"agent"}' "$pane" "$(printf '%s' "$2" | tr -d '"\\')")
-    curl -s -m 3 -X POST -H 'Content-Type: application/json' -H 'X-Terminus: 1' --data "$body" "$api"; echo
+    body=$(printf '{"pane":"%s","sid":"%s","project":"%s","by":"agent"}' "$pane" "$sid" "$(printf '%s' "$2" | tr -d '"\\')")
+    curl -s -m 3 -X POST -H 'Content-Type: application/json' -H 'X-Terminus: 1' --data "$body" "$api" || echo "terminus-pad: Terminus didn't answer (a sandbox may be blocking the network)." >&2; echo
   else
-    curl -s -m 2 -G "$api" --data-urlencode "pane=$pane"; echo
+    curl -s -m 2 -G "$api" --data-urlencode "pane=$pane" --data-urlencode "sid=$sid" || echo "terminus-pad: Terminus didn't answer (a sandbox may be blocking the network)." >&2; echo
   fi
   exit
 fi
 dir=$PWD
 if [ "${1:-}" = "-C" ]; then dir=${2:?folder}; shift 2
-elif [ -n "$pane" ]; then
-  f=$(curl -s -m 1 -G "$api" --data-urlencode "pane=$pane" 2>/dev/null | sed -n 's/.*"dir":"\([^"]*\)".*/\1/p')
+elif [ -n "$pane$sid" ]; then
+  f=$(curl -s -m 1 -G "$api" --data-urlencode "pane=$pane" --data-urlencode "sid=$sid" 2>/dev/null | sed -n 's/.*"dir":"\([^"]*\)".*/\1/p')
   [ -n "$f" ] && [ -d "$f" ] && dir=$f
 fi
 common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "terminus-pad: $dir is not in a git repo, so it has no scratchpad." >&2; exit 1; }

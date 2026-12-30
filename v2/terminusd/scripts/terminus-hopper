@@ -93,4 +93,4 @@ const textArg = (rest) => { const t = rest.join(' '); if (t === '-' || (!t && !p
     }
     default: usage();
   }
-})().catch((e) => { console.error(`terminus-hopper: ${e.message}${/fetch failed/.test(e.message) ? ' (is terminusd running?)' : ''}`); process.exit(1); });
+})().catch((e) => { console.error(`terminus-hopper: ${e.message}${/fetch failed/.test(e.message) ? ' (is terminusd running? If you are in a sandbox, run this outside it.)' : ''}`); process.exit(1); });

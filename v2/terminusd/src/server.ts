@@ -29,8 +29,9 @@ import { homedir } from 'node:os';
 // outlives /clear and restarts), not the Claude Code session id, because to her "the Renner chat" is
 // one ongoing relationship whose project changes. Auto follows the repo the agent's tools touched
 // last; sending from Terminus locks it to what she was looking at, and she can change it any time.
-// The agent is told the locked focus on every prompt (UserPromptSubmit hook, /api/focus?hook=1).
-const STATE_FILE = join(homedir(), '.config', 'terminus', 'state.json');
+// The agent is told the locked focus on every prompt: Claude Code by its UserPromptSubmit hook
+// (/api/focus?hook=1), Codex by a note put ahead of each message sent from here (actCodex).
+const STATE_FILE = process.env.TERMINUS_STATE ?? join(homedir(), '.config', 'terminus', 'state.json');
 interface Focus { dir: string; at: string; by: string }
 let store: { pins: Record<string, string>; focus: Record<string, Focus>; told: Record<string, string> } = { pins: {}, focus: {}, told: {} };
 try { store = { pins: {}, focus: {}, told: {}, ...JSON.parse(readF(STATE_FILE, 'utf8')) }; } catch { /* first run */ }
@@ -103,7 +104,8 @@ async function viewingNote(s: ClaudeSession): Promise<string> {
 async function focusNote(s: ClaudeSession): Promise<string> {
   const f = lockNote(s);
   const v = await viewingNote(s);
-  return [f, v].filter(Boolean).join('\n');
+  const net = s.engine === 'codex' && v && viewing.get(chatKey(s))?.board ? "Your sandbox may block the network. If a call to the board's address fails, ask to run that command outside the sandbox." : '';
+  return [f, v, net].filter(Boolean).join('\n');
 }
 function lockNote(s: ClaudeSession): string {
   const c = repoChoice(s);
@@ -114,12 +116,13 @@ function lockNote(s: ClaudeSession): string {
   const proj = info?.project ?? name.toLowerCase();
   const prev = store.told[key];
   const lines: string[] = [];
-  if (prev && prev !== c.dir) lines.push(`Terminus focus changed: Allison moved this chat from "${base(prev)}" to "${name}". Re-orient: read ${name}'s CLAUDE.md if you haven't this session.`);
-  lines.push(`Terminus focus: Allison has this chat locked to the project "${name}" (${c.dir.replace(homedir(), '~')}${info?.worktreeOf ? `, a worktree of ${info.worktreeOf}` : ''}${info?.branch ? `, branch ${info.branch}` : ''}). When she says "the project", "this repo" or "here", she means ${name}, even if you're reading files elsewhere. Her message wins if it names another project. Scratchpad: ~/.terminus/projects/${proj}/ (run terminus-pad).`);
+  const cx = s.engine === 'codex', pad = cx ? `terminus-pad -C "${c.dir}"` : 'terminus-pad'; // Codex's sandbox can't ask us which project it is
+  if (prev && prev !== c.dir) lines.push(`Terminus focus changed: Allison moved this chat from "${base(prev)}" to "${name}". Re-orient: read ${name}'s ${cx ? 'AGENTS.md or CLAUDE.md' : 'CLAUDE.md'} if you haven't this session.`);
+  lines.push(`Terminus focus: Allison has this chat locked to the project "${name}" (${c.dir.replace(homedir(), '~')}${info?.worktreeOf ? `, a worktree of ${info.worktreeOf}` : ''}${info?.branch ? `, branch ${info.branch}` : ''}). When she says "the project", "this repo" or "here", she means ${name}, even if you're reading files elsewhere. Her message wins if it names another project. Scratchpad: ~/.terminus/projects/${proj}/ (run ${cx ? pad + ' to read her notes' : pad}).`);
   if (validProject(proj)) {
     try {
       const h = hopperCounts(proj);
-      if (h.queued + h.doing + h.suggested) lines.push(`Terminus hopper: ${h.queued} queued${h.doing ? `, ${h.doing} in progress` : ''}${h.suggested ? `, ${h.suggested} suggested` : ''}${h.selected ? `, ${h.selected} selected by Allison` : ''}. "The hopper" means this queue. \`terminus-pad hopper\` lists it; \`terminus-pad hopper next 3\` or \`selected\` prints the prompts as one brief (add --start when you begin); \`terminus-pad hopper done <ids>\` archives them when finished. Work items only when she asks.`);
+      if (h.queued + h.doing + h.suggested) lines.push(`Terminus hopper: ${h.queued} queued${h.doing ? `, ${h.doing} in progress` : ''}${h.suggested ? `, ${h.suggested} suggested` : ''}${h.selected ? `, ${h.selected} selected by Allison` : ''}. "The hopper" means this queue. \`${pad} hopper\` lists it; \`${pad} hopper next 3\` or \`selected\` prints the prompts as one brief (add --start when you begin); \`${pad} hopper done <ids>\` archives them when finished. Work items only when she asks.${cx ? ' The hopper commands talk to Terminus on this machine: if one fails in your sandbox, ask to run it outside.' : ''}`);
     } catch { /* no hopper */ }
   }
   if (prev !== c.dir) { store.told[key] = c.dir; saveState(); }
@@ -169,7 +172,7 @@ peers.who = ({ pid, title }) => {
   return c && { agent: c.agent, agentKey: c.agent_key };
 };
 
-/** What Terminus can't do to a Codex chat (yet): restart, end, resume, rewind, focus, side questions, modes. */
+/** What Terminus can't do to a Codex chat (yet): restart, end, resume, rewind, side questions, modes. */
 const NOT_CODEX = (agent: string) => `${agent} runs on Codex, and Terminus can't do that with Codex chats yet. Use its terminal.`;
 const choiceOf = (s: ClaudeSession) => (s.engine === 'codex' && s.waiting ? codex.codexChoice(s.id) : undefined);
 /** What the app can do to a Codex session. Each one is Codex's own request; only the Terminal's keys go to the pane. */
@@ -186,7 +189,9 @@ async function actCodex(s: ClaudeSession, what: string, body: any, log: (s: stri
   if (what === 'send') {
     const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
     if (!text.trim()) throw new Error('empty message');
-    const r = await codex.codexSend(s.id, text);
+    const fc = repoChoice(s);
+    if (!fc.pinned && fc.source === 'touched' && fc.dir) setFocus(s, fc.dir, 'send'); // as for Claude Code, below
+    const r = await codex.codexSend(s.id, text, () => focusNote(s));
     log(`send ${to} ${text.length} chars${r.added ? ' (added to its job)' : ''}`);
     return r;
   }
@@ -820,7 +825,6 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const off = pin && !sessions.some((x) => x.id === pin[1]) ? archive.chatOfSession(pin[1]) : undefined;
       const s = off && archive.getChat(off) ? asSession(archive.getChat(off)!) : pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
       if (!s) return json(res, { error: 'no such session (is this a Terminus-visible tmux chat?)' }, 404);
-      if (s.engine) return json(res, { error: NOT_CODEX(s.agent), code: 'not-codex' }, 409);
       let dir: string | null = null;
       if (body.dir) dir = projectDirOf(String(body.dir));
       else if (body.project && body.project !== 'auto') dir = await projectNamed(String(body.project));
