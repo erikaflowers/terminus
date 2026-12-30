@@ -226,6 +226,8 @@ function renderStatus() {
   const el = $('statusbar'); if (!el || !convo) return;
   const off = convo.session?.state === 'offline';
   $('composer')?.classList.toggle('offline', off);
+  const vo = viewOnly(), box = document.querySelector('.composer-box');
+  if (box && box.classList.toggle('view-only', vo)) setHTML($('view-only'), off ? `${esc(convo.session.agent)} has ended. This is its chat.` : `<b>View only.</b> Terminus can't type to Codex yet. To answer ${esc(convo.session.agent)}, open its terminal: <code>attach ${esc(convo.session.tmux || '')}</code>`);
   if (off) {
     // Nothing runs, so there's no status to show and no terminal to open. The bar in the chat has the buttons.
     if (termOpen) closeTerm();
@@ -243,10 +245,14 @@ function renderStatus() {
   if (ch?.mode) {
     const cur = ch.mode.id;
     const m = MODE[cur] || { label: ch.mode.label, cls: 'm-manual', tip: ch.mode.label };
+    if (vo) parts.push(`<span class="sb-item" title="What Codex may do without asking">${esc(m.label)}</span>`);
+    else {
     const tgt = modeIntent.sid === sid && modeIntent.target && modeIntent.target !== cur ? MODE[modeIntent.target] : null;
     parts.push(`<button class="sb-chip mode ${m.cls}${Act.cls(sid + ':mode')}" data-act="mode" data-pop="1" title="${esc(m.tip)} · click to choose, Shift+Tab to step">${cur === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}${tgt ? ` <span class="to">→ ${esc(tgt.label)}</span>` : ''}</button>`);
+    }
   }
-  if (st?.model) parts.push(`<button class="sb-chip${Act.cls(sid + ':model')}" data-act="model" data-pop="1" title="Model and effort for this session">${esc(st.model)}${st.effort ? ` <span class="dim">· ${esc(st.effort)}</span>` : ''}${st.fast ? ' ⚡' : ''}</button>`);
+  if (st?.model && vo) parts.push(`<span class="sb-item" title="Model and effort"><b>${esc(st.model)}</b>${st.effort ? ` <span class="dim">· ${esc(st.effort)}</span>` : ''}</span>`);
+  else if (st?.model) parts.push(`<button class="sb-chip${Act.cls(sid + ':model')}" data-act="model" data-pop="1" title="Model and effort for this session">${esc(st.model)}${st.effort ? ` <span class="dim">· ${esc(st.effort)}</span>` : ''}${st.fast ? ' ⚡' : ''}</button>`);
   if (st?.ctx) parts.push(`<span class="sb-item" title="Context used: ${st.ctx.tokens.toLocaleString()} of ${st.ctx.size.toLocaleString()} tokens${st.ctx.etaMin != null ? ' · full in ' + eta(st.ctx.etaMin) + ' at this rate' : ''}">ctx ${meter(st.ctx.pct)} <b class="${pctCls(st.ctx.pct)}">${st.ctx.pct}%</b>${st.ctx.over200k ? ' <span class="warmtxt">200k+</span>' : ''}${st.ctx.etaMin != null ? ` <span class="dim">cmp ${eta(st.ctx.etaMin)}</span>` : ''}</span>`);
   const L = st?.limits || {};
   const lim = [['5h', L.five], ['7d', L.seven]].filter(([, v]) => v).map(([k, v]) => `<span title="${k} usage limit · resets in ${countdown(v.resetsAt)}">${k} <b class="${pctCls(v.pct)}">${v.pct}%</b><span class="dim"> ${countdown(v.resetsAt)}</span></span>`);
@@ -256,8 +262,8 @@ function renderStatus() {
   if (!rst && (up || /restart to update/i.test(ch?.notice || ''))) parts.push(`<button class="sb-chip update${Act.cls(sid + ':restart')}" data-act="restart" data-pop="1" title="A newer Claude Code is installed. Restart to use it.">Update${up ? ' to ' + esc(up) : ''}…</button>`);
   else if (ch?.notice) parts.push(`<span class="sb-item notice" title="From Claude Code">${esc(ch.notice)}</span>`);
   const stale = st && Date.now() - st.at > 10 * 60e3 && convo.session?.state !== 'working';
-  const html = `<div class="sb-left">${parts.join('')}${stale ? '<span class="sb-item dim" title="Claude Code redraws its status line when something happens">as of ' + esc(ago(new Date(st.at).toISOString())) + '</span>' : ''}</div>
-    <div class="sb-right"><span class="sb-sync" title="When this bar last heard from the host"></span><button class="sb-chip termbtn ${termOpen ? 'on' : ''}" data-act="term" title="Show the terminal itself (keys go straight to it)">⌨ Terminal</button></div>`;
+  const html = `<div class="sb-left">${parts.join('')}${stale ? '<span class="sb-item dim" title="It updates when something happens">as of ' + esc(ago(new Date(st.at).toISOString())) + '</span>' : ''}</div>
+    <div class="sb-right"><span class="sb-sync" title="When this bar last heard from the host"></span><button class="sb-chip termbtn ${termOpen ? 'on' : ''}" data-act="term" title="${vo ? 'See its terminal' : 'Show the terminal itself (keys go straight to it)'}">⌨ Terminal</button></div>`;
   if (setHTML(el, html)) for (const b of el.querySelectorAll('[data-act]')) b.onclick = () => statusAct(b.dataset.act, b);
 
   // What Claude Code is doing right now, and anything sitting in its own input box.
@@ -498,8 +504,8 @@ function openTerm(auto) {
   const el = $('term'); if (!el || !convo) return;
   termOpen = true; termAuto = !!auto;
   el.hidden = false;
-  el.innerHTML = `<div class="term-head"><b>Terminal</b><span class="dim">${esc(convo.session?.tmux || '')} · keys you type here go straight to Claude Code</span>
-    <span class="term-keys">${[['Esc', 'Escape'], ['↑', 'Up'], ['↓', 'Down'], ['←', 'Left'], ['→', 'Right'], ['Tab', 'Tab'], ['⇧Tab', 'BTab'], ['Space', 'Space'], ['Enter', 'Enter'], ['^C', 'C-c']]
+  el.innerHTML = `<div class="term-head"><b>Terminal</b><span class="dim">${esc(convo.session?.tmux || '')} · ${viewOnly() ? 'view only' : 'keys you type here go straight to Claude Code'}</span>
+    <span class="term-keys">${(viewOnly() ? [] : [['Esc', 'Escape'], ['↑', 'Up'], ['↓', 'Down'], ['←', 'Left'], ['→', 'Right'], ['Tab', 'Tab'], ['⇧Tab', 'BTab'], ['Space', 'Space'], ['Enter', 'Enter'], ['^C', 'C-c']])
       .map(([l, k]) => `<button class="btn sm ghost" data-tk="${k}">${l}</button>`).join('')}</span>
     <button class="icon-btn sm" id="term-close" title="Close (the session keeps running)">✕</button></div>
     <div class="term-note" id="term-model" hidden><span><b>Enter</b> saves this as the default for every new session.</span><button class="btn sm" data-tk="s">Use for this session only</button></div>
@@ -542,7 +548,7 @@ function fitTerm() {
 }
 const NAMED = { Enter: 'Enter', Backspace: 'BSpace', Delete: 'DC', Tab: 'Tab', Escape: 'Escape', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right', Home: 'Home', End: 'End', PageUp: 'PPage', PageDown: 'NPage' };
 function termKeydown(e) {
-  if (e.metaKey) return; // leave ⌘ shortcuts to the app (⌘R, ⌘C ...)
+  if (e.metaKey || viewOnly()) return; // leave ⌘ shortcuts to the app (⌘R, ⌘C ...)
   let k = null;
   if (e.key === 'Tab' && e.shiftKey) k = { k: 'BTab' };
   else if (e.key === 'Enter' && (e.shiftKey || e.altKey)) k = { k: 'M-Enter' };
@@ -556,6 +562,7 @@ function termKeydown(e) {
   queueKey(k);
 }
 function queueKey(k) {
+  if (viewOnly()) return;
   const last = keyQueue[keyQueue.length - 1];
   if (k.t && last?.t) last.t += k.t; else keyQueue.push(k);
   clearTimeout(keyTimer);
@@ -586,6 +593,7 @@ function composerHTML(s) {
     <div id="livebar" class="livebar" hidden></div>
     <div class="composer-box">
       <div id="palette" class="palette" hidden></div>
+      <div id="view-only" class="view-only-note"></div>
       <div id="attach" class="attach" hidden></div>
       <form class="composer" id="composer">
         <button type="button" class="icon-btn attach-btn" id="attach-btn" title="Attach files or photos (or paste, or drop them here)" aria-label="Attach">📎</button><input type="file" id="attach-file" multiple hidden>

@@ -115,7 +115,7 @@ function renderQueue() {
     let el = keep.get(k);
     if (!el) {
       el = document.createElement('article'); el.dataset.key = k;
-      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'prompt' ? '<div class="fx-form"></div>' : ''}${x.kind === 'ask' || x.kind === 'done' ? replyForm(x) : ''}`;
+      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'prompt' ? '<div class="fx-form"></div>' : ''}${(x.kind === 'ask' || x.kind === 'done') && !isCodex(x) ? replyForm(x) : ''}`;
       bindReply(el, x);
     }
     keep.delete(k);
@@ -145,13 +145,13 @@ function itemHTML(x) {
     const conflicts = x.mergeable === 'CONFLICTING';
     const armed = fxArmed['merge:' + x.url] > Date.now();
     const lock = o ? o.id + ':send' : null;
-    const go = o && o.state === 'idle'
+    const go = o && !isCodex(o) && o.state === 'idle'
       ? `<button class="btn sm${armed ? ' armed' : ''}${lock ? Act.cls(lock) : ''}" data-a="merge" ${Act.busy(lock) ? 'disabled' : ''}>${Act.busy(lock) ? 'Telling ' + esc(o.agent) + '…' : armed ? `Confirm: tell ${esc(o.agent)}` : conflicts ? 'Go: fix conflicts, merge' : 'Go: merge it'}</button>` : '';
     return `<div class="fx-head"><span class="fx-kind">PR</span><b>${esc(x.repo)} #${x.number}</b><span class="fx-who">${o ? `${avatar(o)} ${esc(o.agent)}` : '<span class="muted">no live session</span>'}</span><span class="fx-wait" title="opened ${esc(new Date(x.createdAt).toLocaleString())}">open ${waited(x.createdAt)}</span></div>
       <div class="fx-title">${esc(x.title)}</div><div class="fx-chips">${chips}</div>
       <div class="fx-acts">${go}<a class="btn sm ghost" href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">Review on GitHub ↗</a>${o ? `<a class="btn sm ghost" href="#s=${o.id}">Ask ${esc(o.agent)}</a>` : ''}${later}</div>`;
   }
-  const head = (what) => `<div class="fx-head">${avatar(x)}<b>${esc(x.agent)}</b>${x.repo ? `<span class="repo-chip">⎇ ${esc(x.repo)}</span>` : ''}<span class="fx-kind ${x.kind}">${what}</span>${missionsChip(x)}<span class="fx-wait" title="since ${esc(new Date(x.since).toLocaleString())}">${x.kind === 'done' ? '' : 'waiting '}${waited(x.since)}</span></div>`;
+  const head = (what) => `<div class="fx-head">${avatar(x)}<b>${esc(x.agent)}${codexTag(x)}</b>${x.repo ? `<span class="repo-chip">⎇ ${esc(x.repo)}</span>` : ''}<span class="fx-kind ${x.kind}">${what}</span>${missionsChip(x)}<span class="fx-wait" title="since ${esc(new Date(x.since).toLocaleString())}">${x.kind === 'done' ? '' : 'waiting '}${waited(x.since)}</span></div>`;
   if (x.kind === 'prompt' && x.ask) return head(x.ask.name === 'ExitPlanMode' ? 'plan to approve' : 'blocked, has a question');
   if (x.kind === 'prompt') {
     // Only the dialog itself: what's below the last rule (the agent's earlier words are above it).
@@ -162,10 +162,10 @@ function itemHTML(x) {
     const lk = Act.busy(x.id + ':answer'), ph = Act.phase(x.id + ':answer'), who = rowAnswer[x.id];
     const b = (k, label, primary) => `<button class="btn sm ${primary ? '' : 'ghost'}${who === k ? ' is-' + (ph || 'traversing') : ''}" data-a="key" data-k="${k}" ${lk ? 'disabled' : ''} title="${esc(label)}">${esc(label.length > 46 ? label.slice(0, 45) + '…' : label)}</button>`;
     return head('blocked, needs a yes') + `<pre class="fx-prompt">${esc(p.body || p.question)}</pre>
-      <div class="fx-acts${lk ? ' answering' : ''}">${p.opts.map((o) => b(o.n, `${o.n}. ${o.label}`, o.n === '1')).join('')}${b('Escape', 'Esc')}<a class="btn sm ghost" href="#s=${x.id}">Open</a>${lk ? `<span class="fx-state">${ph === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div>`;
+      <div class="fx-acts${lk ? ' answering' : ''}">${isCodex(x) ? codexOpts(p.opts) : p.opts.map((o) => b(o.n, `${o.n}. ${o.label}`, o.n === '1')).join('') + b('Escape', 'Esc')}<a class="btn sm ghost" href="#s=${x.id}">Open</a>${lk ? `<span class="fx-state">${ph === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div>`;
   }
   const open = fxOpen.has(itemKey(x));
-  const quick = x.kind === 'ask' ? ['Go', 'No-go'].map((q) => `<button class="btn sm ghost" data-a="quick" data-q="${q}." ${Act.busy(x.id + ':send') ? 'disabled' : ''}>${q}</button>`).join('') : '';
+  const quick = x.kind === 'ask' && !isCodex(x) ? ['Go', 'No-go'].map((q) => `<button class="btn sm ghost" data-a="quick" data-q="${q}." ${Act.busy(x.id + ':send') ? 'disabled' : ''}>${q}</button>`).join('') : '';
   return head(x.kind === 'ask' ? 'asked you' : 'finished') +
     (x.lastUser ? `<div class="fx-you" title="${esc(x.lastUser)}"><span>You:</span> ${esc(x.lastUser.replace(/\s+/g, ' ').slice(0, 160))}</div>` : '') +
     `<div class="fx-said msg-assistant${open ? ' open' : ''}">${md(x.lastTail || x.lastText || '')}</div>
@@ -257,7 +257,7 @@ function flashFx(el, msg, ok) {
 }
 
 function renderSide() {
-  const flight = fx.inflight.map((s) => `<div class="fx-flight"><a class="fx-row" href="#s=${s.id}" style="--c:${color(s.agentKey)}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}</b>${s.repo ? ` <span class="ts">⎇ ${esc(s.repo)}</span>` : ''}<span class="sub">${s.idleWithAgents ? 'Waiting for its agents to report back' : esc(s.todos?.now || s.nowDoing || 'Working…')}</span>${s.todos ? `<span class="fx-bar"><i style="width:${Math.round((100 * s.todos.done) / s.todos.total)}%"></i></span>` : ''}</span><span class="ts">${s.todos ? `${s.todos.done}/${s.todos.total} · ` : ''}${s.since ? waited(s.since) : ''}</span></a>
+  const flight = fx.inflight.map((s) => `<div class="fx-flight"><a class="fx-row" href="#s=${s.id}" style="--c:${color(s.agentKey)}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}${codexTag(s)}</b>${s.repo ? ` <span class="ts">⎇ ${esc(s.repo)}</span>` : ''}<span class="sub">${s.idleWithAgents ? 'Waiting for its agents to report back' : esc(s.todos?.now || s.nowDoing || 'Working…')}</span>${s.todos ? `<span class="fx-bar"><i style="width:${Math.round((100 * s.todos.done) / s.todos.total)}%"></i></span>` : ''}</span><span class="ts">${s.todos ? `${s.todos.done}/${s.todos.total} · ` : ''}${s.since ? waited(s.since) : ''}</span></a>
     ${(s.subagents ?? []).filter((x) => x.running || x.stalled).map((x) => missionRow(s.id, x)).join('')}</div>`).join('');
   if (setHTML($('fx-flight'), flight || '<div class="empty">Nobody\'s working right now.</div>')) bindMissions($('fx-flight'));
   const byCard = {};
@@ -265,7 +265,7 @@ function renderSide() {
   const asks = Object.entries(byCard).map(([c, v]) => `<div class="fx-ask"><a href="${BOARD_URL}" target="_blank" rel="noopener noreferrer" class="fx-ask-card" title="Open the Projects board">${esc(v.title)}</a>${v.list.map((a) => `<div class="fx-ask-i">${esc(a.text)} <span class="ts">${esc(a.by || '')}${a.date ? ' · ' + esc(a.date) : ''}</span></div>`).join('')}</div>`).join('');
   setHTML($('fx-asks'), asks || `<div class="empty">${fx.asksError ? esc(fx.asksError) : 'No open asks on any card.'}</div>`);
   const quiet = fx.quiet.slice().sort((a, b) => Date.parse(b.since || 0) - Date.parse(a.since || 0))
-    .map((s) => `<a class="fx-row" href="#s=${s.id}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}</b><span class="sub">${esc((s.lastText || s.title || (s.since ? '' : 'No conversation yet')).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 90))}</span></span><span class="ts">${s.since ? waited(s.since) : ''}</span></a>`).join('');
+    .map((s) => `<a class="fx-row" href="#s=${s.id}">${avatar(s)}<span class="fx-row-t"><b>${esc(s.agent)}${codexTag(s)}</b><span class="sub">${esc((s.lastText || s.title || (s.since ? '' : 'No conversation yet')).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 90))}</span></span><span class="ts">${s.since ? waited(s.since) : ''}</span></a>`).join('');
   setHTML($('fx-quiet'), quiet || '<div class="empty">None.</div>');
   const old = fx.prs.filter((p) => !freshPR(p)).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
   setHTML($('fx-oldprs'), old.length ? `<details class="fx-old"><summary>${old.length} PRs: close, merge or revive</summary>${old.map((p) => `<a class="fx-old-i" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.repo)} #${p.number}</b> ${esc(p.title)} <span class="ts">${waited(p.updatedAt)}${p.mergeable === 'CONFLICTING' ? ' · conflicts' : ''}</span></a>`).join('')}</details>` : '<div class="empty">None.</div>');

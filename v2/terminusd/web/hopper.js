@@ -117,6 +117,7 @@ function hopRow(x, n) {
 function toBox(text) {
   const ta = document.getElementById('msg');
   if (!ta) { hopSay('Open a conversation to use the box.'); return false; }
+  if (viewOnly()) { hopSay("This is a Codex chat, and Terminus can't type to those yet."); return false; }
   ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, '\n\n') + text : text;
   if (typeof autosize === 'function') autosize();
   if (typeof saveDraftNow === 'function') saveDraftNow();

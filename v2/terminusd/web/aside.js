@@ -19,6 +19,8 @@ function sendMode() {
 
 function renderAsk() {
   const box = $('composer'), ta = $('msg'), pills = $('ask-pills'); if (!box || !ta || !pills || !convo) return;
+  ta.disabled = viewOnly();
+  if (ta.disabled) { pills.hidden = true; return; }
   const s = convo.session, working = s?.state === 'working' && !s.restarting;
   // Text she began while the agent was idle stays a message when it starts working: only an empty box turns
   // into a side question by itself.

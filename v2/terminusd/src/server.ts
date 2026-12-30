@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import * as archive from './archive.ts';
 import { asides, askAside } from './aside.ts';
-import { backfill, canResume, chatKeyOf, checkWaking, follow, offlineChats, offlineRow, waking } from './chats.ts';
+import { backfill, canResume, chatKeyOf, checkWaking, engineOf, follow, offlineChats, offlineRow, waking } from './chats.ts';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -17,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
 import { listPanes, listClaude, installedVersion, type ClaudeSession, type Pane, type Restarting } from './scan.ts';
 import { Transcript, peers } from './transcript.ts';
+import { CodexTranscript, openTranscript } from './codex-transcript.ts';
+import * as codex from './codex.ts';
 import { redact } from './redact.ts';
 import { listProjects, browse } from './projects.ts';
 import { repoInfo, readDoc, projectDirOf, providerStatus, refreshProviderStatus, PROJECTS } from './repo.ts';
@@ -128,7 +130,7 @@ import { check } from './access.ts';
 import { wake, restartSession, readModels, sendText, sendKey, sendRaw, promptLines, listAgents, launch, withPane, setMode, setModel, setEffort, knownModels, EFFORTS, answerForm, answerWithText, rewindOpen, rewindChoose, rewindCancel, resume, endSession } from './actions.ts';
 import { chrome, screenHtml } from './screen.ts';
 import { outline, type Seen } from './outline.ts';
-import { readStatus } from './status.ts';
+import { readStatus, type Status } from './status.ts';
 import { commandsFor, filesFor } from './slash.ts';
 import { prs, refreshPRs, cardAsks, asksSomething } from './factory.ts';
 import { ingest, eventsOf, facts, forget, subscribe, broadcast, feedStats } from './events.ts';
@@ -167,10 +169,17 @@ peers.who = ({ pid, title }) => {
   return c && { agent: c.agent, agentKey: c.agent_key };
 };
 
+/** Codex sessions are view only for now: every route that would act on one answers with this. */
+const VIEW_ONLY = (agent: string) => `${agent} runs on Codex, and Terminus can only show Codex chats for now. Type to it in its own terminal.`;
+const codexT = (id: string) => { const t = transcripts.get(id); return t instanceof CodexTranscript ? t : undefined; };
+const statusOf = (s: ClaudeSession): Status | null => (s.engine === 'codex' ? codex.codexStatus(codexT(s.id)) : readStatus(s.id));
+const promptOf = (s: ClaudeSession): string[] => (s.engine === 'codex' ? codex.codexPrompt(s.paneId!) : promptLines(s.paneId!)).map(redact);
+codex.host.changed = (id) => rescanSoon({ sid: id, event: 'codex' });
+
 function transcriptFor(s: ClaudeSession): Transcript | undefined {
   if (!s.transcript) return undefined;
   let t = transcripts.get(s.id);
-  if (!t || t.path !== s.transcript) { t = new Transcript(s.transcript); transcripts.set(s.id, t); }
+  if (!t || t.path !== s.transcript) { t = openTranscript(s.transcript); transcripts.set(s.id, t); }
   t.update();
   t.settle(s.startedAt ?? 0, s.status === 'idle' && !s.waiting && !s.menu);
   return t;
@@ -199,7 +208,7 @@ function scan() {
   try {
     const panes = listPanes();
     installed = installedVersion();
-    sessions = withRestarts(listClaude(panes), panes);
+    sessions = [...withRestarts(listClaude(panes), panes), ...codex.listCodex(panes, codexT)];
     const claudePanes = new Set(sessions.map((s) => s.paneId).filter(Boolean));
     otherPanes = panes.filter((p) => !claudePanes.has(p.paneId) && !isShell(p.session)); // her own shells have the Terminal pane
     for (const s of sessions) {
@@ -209,7 +218,8 @@ function scan() {
     }
     follow(sessions, (s) => transcripts.get(s.id), (s) => {
       const m = transcripts.get(s.id)?.meta;
-      return { title: m?.title, lastText: m?.lastText, lastAt: m?.lastAt, model: m?.model, branch: m?.branch, prs: m?.prs ?? [], repo: base(repoChoice(s).dir), effort: readStatus(s.id)?.effort, modelId: readStatus(s.id)?.modelId };
+      const st = statusOf(s);
+      return { engine: s.engine, title: s.engine ? codex.codexTitle(s.id) : m?.title, lastText: m?.lastText, lastAt: m?.lastAt, model: m?.model, branch: m?.branch, prs: m?.prs ?? [], repo: base(repoChoice(s).dir), effort: st?.effort, modelId: st?.modelId };
     });
     checkWaking(RESTART_MS);
     for (const id of transcripts.keys()) if (!sessions.some((s) => s.id === id)) transcripts.delete(id);
@@ -234,7 +244,7 @@ function offlineLists() {
   return { open: all.filter((c) => !c.closed), closed: all.filter((c) => c.closed) };
 }
 /** An offline chat as a session, so focus and the repo panel work on it. */
-const asSession = (c: archive.Chat): ClaudeSession => ({ id: c.sid!, pid: 0, tmuxSession: c.tmux ?? undefined, cwd: c.cwd, status: 'offline', agent: c.agent, agentKey: c.agent_key, group: c.grp, waiting: false });
+const asSession = (c: archive.Chat): ClaudeSession => ({ id: c.sid!, pid: 0, tmuxSession: c.tmux ?? undefined, cwd: c.cwd, status: 'offline', agent: c.agent, agentKey: c.agent_key, group: c.grp, waiting: false, engine: engineOf(c) === 'codex' ? 'codex' : undefined });
 
 function state(s: ClaudeSession, t?: Transcript): string {
   if (s.restarting) return 'idle';
@@ -247,15 +257,15 @@ function summary(s: ClaudeSession) {
   const t = transcripts.get(s.id);
   const m = t?.meta;
   return {
-    id: s.id, chat: chatKeyOf(s), agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
+    id: s.id, engine: s.engine, chat: chatKeyOf(s), agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
     tmux: s.tmuxSession, pane: s.paneId, pid: s.pid, version: s.version, startedAt: s.startedAt,
     state: state(s, t), status: s.status, restarting: s.restarting,
-    update: installed && s.version && installed !== s.version ? installed : undefined,
-    title: m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
+    update: !s.engine && installed && s.version && installed !== s.version ? installed : undefined,
+    title: s.engine ? codex.codexTitle(s.id) : m?.title, branch: m?.branch, nowDoing: m?.nowDoing, lastAt: m?.lastAt, lastKind: m?.lastKind,
     prs: m?.prs ?? [], model: m?.model, lastText: m?.lastText,
     ...(({ dir, pinned }) => ({ repo: base(dir), focusLocked: pinned }))(repoChoice(s)),
-    ctx: readStatus(s.id)?.ctx?.pct,
-    subagents: subagentsOf(s.transcript).map(({ result, ...x }) => x),
+    ctx: statusOf(s)?.ctx?.pct,
+    subagents: s.engine ? [] : subagentsOf(s.transcript).map(({ result, ...x }) => x),
     notice: facts.get(s.id)?.notice,
     bg: facts.get(s.id)?.bg?.list,
   };
@@ -331,7 +341,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       host: HOST, scannedAt, providers: providerStatus, portraits: portraitKeys(),
       sessions: sessions.map((s) => {
         const x: any = { ...summary(s), seq: archive.span(chatKeyOf(s)).last };
-        if (s.waiting && s.paneId) { try { x.prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
+        if (s.waiting && s.paneId) { try { x.prompt = promptOf(s); } catch { /* gone */ } }
         return x;
       }),
       ...(({ open, closed }) => ({ offline: open.map((c) => ({ ...c, seq: archive.span(c.chat).last })), closed }))(offlineLists()),
@@ -366,14 +376,15 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     }
     if (lite) return json(res, scroll);
     let prompt: string[] | undefined;
-    if (s.waiting && s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* pane gone */ } }
+    if (s.waiting && s.paneId) { try { prompt = promptOf(s); } catch { /* pane gone */ } }
     const choice = repoChoice(s);
     const info = choice.dir ? repoInfo(choice.dir) : null;
     let ch = null;
-    if (s.paneId) { try { ch = chrome(s.paneId); if (ch) { ch.input.text = redact(ch.input.text); if (ch.input.suggestion) ch.input.suggestion = redact(ch.input.suggestion); if (ch.spinner) ch.spinner = redact(ch.spinner); } } catch { /* pane gone */ } }
+    if (s.engine) ch = codex.codexChrome(codexT(s.id));
+    else if (s.paneId) { try { ch = chrome(s.paneId); if (ch) { ch.input.text = redact(ch.input.text); if (ch.input.suggestion) ch.input.suggestion = redact(ch.input.suggestion); if (ch.spinner) ch.spinner = redact(ch.spinner); } } catch { /* pane gone */ } }
     return json(res, {
       session: summary(s),
-      status: readStatus(s.id),
+      status: statusOf(s),
       chrome: ch,
       prompt,
       ask: s.waiting ? t?.meta.pending ?? null : null,
@@ -382,7 +393,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       providers: providerStatus,
       ...scroll,
       meta: t ? { todos: t.meta.todos ?? [], files: t.meta.files, links: t.meta.links.slice(-30), prs: t.meta.prs, queue: (t.meta.queue ?? []).filter((q) => q.mine).map(({ raw, ...q }) => q), tasks: [...(facts.get(s.id)?.tasks?.values() ?? [])] } : null,
-      subagents: subagentsOf(s.transcript, true).slice(0, 40),
+      subagents: s.engine ? [] : subagentsOf(s.transcript, true).slice(0, 40),
       activity: eventsOf(s.id).slice(-30),
     });
   }
@@ -462,9 +473,11 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       if (!s.paneId) return json(res, { error: 'no tmux pane' }, 409);
       const scr = screenHtml(s.paneId);
       if (!scr) return json(res, { error: 'pane gone' }, 404);
+      if (s.engine) scr.chrome = codex.codexChrome(codexT(s.id));
       scr.chrome.input.text = redact(scr.chrome.input.text);
       return json(res, { ...scr, pane: s.paneId, tmux: s.tmuxSession });
     }
+    if (s.engine && sub[2] !== 'files') return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
     if (sub[2] === 'commands') return json(res, { commands: commandsFor(cwd, repoChoice(s).dir) });
     if (sub[2] === 'models') return json(res, { ...knownModels(s.version), efforts: EFFORTS, current: readStatus(s.id) });
     filesFor(url.searchParams.get('q') ?? '', cwd, repoChoice(s).dir).then((files) => json(res, { files })).catch(() => json(res, { files: [] }));
@@ -534,8 +547,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
     const prOwner = new Map<string, any>();
     for (const s of sessions) {
       const t = transcripts.get(s.id), m = t?.meta;
-      const st = readStatus(s.id);
-      if (st?.cost) spend += st.cost.usd;
+      const st = s.engine ? null : readStatus(s.id); // the dials are Claude's: Codex has a plan and limits of its own
       if (st?.limits && st.at > limitsAt) { limits = st.limits; limitsAt = st.at; }
       const base0: any = { ...summary(s), lastTail: m?.lastTail, lastUser: m?.lastUser, lastUserAt: m?.lastUserAt,
         todos: m?.todos?.length ? { done: m.todos.filter((x) => x.status === 'completed').length, total: m.todos.length, now: m.todos.find((x) => x.status === 'in_progress')?.text } : null };
@@ -543,7 +555,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       const st0 = state(s);
       if (st0 === 'waiting') {
         let prompt: string[] | undefined;
-        if (s.paneId) { try { prompt = promptLines(s.paneId).map(redact); } catch { /* gone */ } }
+        if (s.paneId) { try { prompt = promptOf(s); } catch { /* gone */ } }
         decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt, ask: m?.pending ?? null });
       } else if (st0 === 'working') {
         inflight.push({ ...base0, since: m?.lastUserAt });
@@ -608,6 +620,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
+      if (s.engine) return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
       // The Terminal still works while it restarts (to see or fix a stuck one); nothing else does.
       if (s.restarting && m[2] !== 'keys') return json(res, { error: `${s.agent} is restarting.`, code: 'restarting' }, 409);
@@ -741,6 +754,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       }
       if (body.op !== 'resume' && body.op !== 'fresh') return json(res, { error: 'bad op' }, 400);
       if (c.live) return json(res, { error: `${c.agent} is already running.`, code: 'live' }, 409);
+      if (engineOf(c) === 'codex') return json(res, { error: VIEW_ONLY(c.agent), code: 'view-only' }, 409);
       const w0 = waking.get(key);
       if (w0 && !w0.error) return json(res, { error: `${c.agent} is already starting.`, code: 'waking' }, 409);
       if (!c.tmux) return json(res, { error: "This chat didn't run in tmux, so it can't be started from here." }, 409);
@@ -771,6 +785,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const off = pin && !sessions.some((x) => x.id === pin[1]) ? archive.chatOfSession(pin[1]) : undefined;
       const s = off && archive.getChat(off) ? asSession(archive.getChat(off)!) : pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
       if (!s) return json(res, { error: 'no such session (is this a Terminus-visible tmux chat?)' }, 404);
+      if (s.engine) return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
       let dir: string | null = null;
       if (body.dir) dir = projectDirOf(String(body.dir));
       else if (body.project && body.project !== 'auto') dir = await projectNamed(String(body.project));
@@ -873,6 +888,8 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
 }
 
 try { const r = backfill(listClaude(listPanes())); if (r.convs) console.log(`archive: took in ${r.convs} conversations in ${r.ms} ms`); } catch (e) { console.error('backfill failed', e); }
+// Codex chats that were running when terminusd stopped: carry on with them before Codex's service has answered.
+for (const c of archive.allChats()) if (c.live && c.sid && c.tmux && engineOf(c) === 'codex') codex.recall(c.sid, c.tmux, c.cwd, c.pid ?? 0, archive.pathOfSession(c.sid), c.version ?? undefined, offlineRow(c).title);
 scan();
 setInterval(scan, 2000);
 
@@ -886,7 +903,7 @@ setInterval(() => {
   const open: contribute.Viewer[] = [];
   for (const s of sessions) {
     const chat = chatKey(s), w = viewing.get(chat);
-    if (w?.board && Date.now() - w.at < 3 * 60_000) open.push({ board: w.board.id, chat: chatKeyOf(s), agent: s.agent, cwd: s.cwd, busy: state(s) === 'working', at: w.at });
+    if (!s.engine && w?.board && Date.now() - w.at < 3 * 60_000) open.push({ board: w.board.id, chat: chatKeyOf(s), agent: s.agent, cwd: s.cwd, busy: state(s) === 'working', at: w.at });
   }
   if (open.length) void contribute.tick(open);
 }, contribute.EVERY);
@@ -894,4 +911,4 @@ refreshProviderStatus();
 setInterval(refreshProviderStatus, 5 * 60_000);
 refreshPRs();
 setInterval(refreshPRs, 3 * 60_000);
-createServer(handle).listen(PORT, BIND, () => console.log(`terminusd on http://${BIND}:${PORT} (${sessions.length} Claude sessions on ${HOST})`));
+createServer(handle).listen(PORT, BIND, () => console.log(`terminusd on http://${BIND}:${PORT} (${sessions.length} sessions on ${HOST})`));

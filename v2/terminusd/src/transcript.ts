@@ -40,12 +40,12 @@ export interface Meta {
 
 const MAX_EVENTS = 4000;
 const MAX_TEXT = 60_000; // the archive outlives Claude Code's own copy, so messages are kept whole
-const MAX_RESULT = 3000;
+export const MAX_RESULT = 3000;
 const URL_RE = /https?:\/\/[^\s)<>\]"'`]+/g;
 
-const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s);
+export const clip = (s: string, n: number) => (s.length > n ? s.slice(0, n) + `\n… (${s.length - n} more characters)` : s);
 const home = process.env.HOME ?? '';
-const tidy = (p: unknown) => (typeof p === 'string' ? p.replace(home, '~') : '');
+export const tidy = (p: unknown) => (typeof p === 'string' ? p.replace(home, '~') : '');
 
 // Messages between agents. Claude Code names the sender by its socket (which has the pid in it) and by the
 // session's title. server.ts knows which agent that is.
@@ -174,16 +174,16 @@ export class Transcript {
 
   /** Everything read since the last drain, for the archive. eid = the record's uuid + its place in that record. */
   private fresh: { eid: string; ev: any }[] = [];
-  private rec = ''; private recN = 0;
+  protected rec = ''; protected recN = 0;
   drain() { const f = this.fresh; this.fresh = []; return f; }
 
-  private push(e: any, rec = this.rec) {
+  protected push(e: any, rec = this.rec) {
     e.n = ++this.seq;
     this.events.push(e as Ev);
     if (!this.sidechain) this.fresh.push({ eid: rec === this.rec ? `${rec}#${this.recN++}` : `${rec}#cmd`, ev: e });
   }
 
-  private ingest(line: string) {
+  protected ingest(line: string) {
     let d: any;
     try { d = JSON.parse(line); } catch { return; }
     const t: string = d.timestamp ?? '';
@@ -265,13 +265,7 @@ export class Transcript {
     if (!Array.isArray(content)) return;
     for (const b of content) {
       if (b?.type === 'text' && b.text?.trim()) {
-        const txt = redact(clip(b.text, MAX_TEXT));
-        this.push({ t, kind: 'assistant', text: txt });
-        m.lastText = txt.slice(0, 400);
-        if (txt.length <= 900) m.lastTail = txt;
-        else { const cut = txt.slice(-900); const nl = cut.indexOf('\n'); m.lastTail = nl >= 0 && nl < 400 ? cut.slice(nl + 1) : '…' + cut; }
-        for (const u of txt.match(URL_RE) ?? []) if (!m.links.includes(u)) m.links.push(u);
-        m.lastKind = 'assistant';
+        this.said(t, b.text);
       } else if (b?.type === 'tool_use') {
         const name = String(b.name ?? 'tool');
         const tt = toolTitle(name, b.input);
@@ -307,8 +301,19 @@ export class Transcript {
     if (m.links.length > 60) m.links.splice(0, m.links.length - 60);
   }
 
+  /** The agent's own words. */
+  protected said(t: string, text: string) {
+    const m = this.meta, txt = redact(clip(text, MAX_TEXT));
+    this.push({ t, kind: 'assistant', text: txt });
+    m.lastText = txt.slice(0, 400);
+    if (txt.length <= 900) m.lastTail = txt;
+    else { const cut = txt.slice(-900); const nl = cut.indexOf('\n'); m.lastTail = nl >= 0 && nl < 400 ? cut.slice(nl + 1) : '…' + cut; }
+    for (const u of txt.match(URL_RE) ?? []) if (!m.links.includes(u)) m.links.push(u);
+    m.lastKind = 'assistant';
+  }
+
   // Which project folders does this tool call point at? Paths under ~/claude projects in any field.
-  private touch(input: any) {
+  protected touch(input: any) {
     const s = JSON.stringify(input ?? {});
     const re = /(?:~|\$HOME|\/Users\/[^/"\\]+)\/claude projects\/([A-Za-z0-9._-]+)/g;
     const seen = new Set<string>();
@@ -326,7 +331,7 @@ export class Transcript {
     if (p) { this.push({ t, kind: 'peer', ...p }); this.meta.lastKind = 'user'; }
   }
 
-  private userText(t: string, raw: string) {
+  protected userText(t: string, raw: string) {
     const text = raw.replace(/<pasted_content[^>]*>\n?([\s\S]*?)\n?<\/pasted_content[^>]*>/g, '$1').trim();
     if (!text) return;
     const cmd = text.match(/<command-name>([^<]+)<\/command-name>/);

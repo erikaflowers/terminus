@@ -8,6 +8,7 @@ import { basename, join } from 'node:path';
 import * as A from './archive.ts';
 import { identify, PROJECTS_DIR, type ClaudeSession } from './scan.ts';
 import { Transcript } from './transcript.ts';
+import { openTranscript } from './codex-transcript.ts';
 
 const now = () => new Date().toISOString();
 const DROID = /^matildabot/; // throwaway helpers: their chats fold away by themselves when they end
@@ -44,7 +45,8 @@ export function follow(sessions: ClaudeSession[], transcript: (s: ClaudeSession)
       if (c.sid) {
         const samePid = c.pid === s.pid;
         if (c.live && !samePid) catchUp(key, c.sid);
-        const more = { version: s.version, from: c.version && c.version !== s.version ? c.version : undefined };
+        const same = (engineOf(c) ?? '') === (s.engine ?? ''); // a version only compares with the same program's
+        const more = { version: s.version, from: same && c.version && c.version !== s.version ? c.version : undefined, app: s.engine === 'codex' ? 'Codex' : undefined };
         if (c.live && !samePid) A.mark(key, s.id, 'restarted', at, { ...more, fresh: !known });
         else A.mark(key, s.id, known ? 'resumed' : 'started', at, more);
       }
@@ -65,7 +67,7 @@ const endOf = (c: A.Chat) => (c.seen_at && Date.now() - Date.parse(c.seen_at) > 
 function catchUp(chat: string, sid: string) {
   const path = A.pathOfSession(sid) ?? findFile(sid);
   if (!path || !existsSync(path)) return;
-  const t = new Transcript(path); t.update();
+  const t = openTranscript(path); t.update();
   A.store(chat, sid, t.drain());
 }
 function files(): { sid: string; path: string }[] {
@@ -128,6 +130,9 @@ export function checkWaking(limitMs: number) {
   }
 }
 
+/** Which program last ran in a chat (kept in its summary): 'codex', or nothing for Claude Code. */
+export const engineOf = (c: A.Chat): string | undefined => { try { return JSON.parse(c.summary ?? '{}').engine; } catch { return undefined; } };
+
 /** An offline chat, in the shape the app uses for a session. */
 export function offlineRow(c: A.Chat) {
   let m: any = {}; try { m = JSON.parse(c.summary ?? '{}'); } catch { /* none kept */ }
@@ -135,7 +140,7 @@ export function offlineRow(c: A.Chat) {
   return {
     id: c.sid!, chat: c.key, agent: c.agent, agentKey: c.agent_key, group: c.grp, cwd: c.cwd, tmux: c.tmux ?? undefined, version: c.version ?? undefined,
     state: 'offline', status: 'offline', prs: [], subagents: [], ...m, endedAt: c.ended_at, closed: !!c.closed,
-    canResume: canResume(c.sid), waking: w && !w.error ? { fresh: w.fresh } : undefined, wakeError: w?.error,
+    canResume: m.engine !== 'codex' && canResume(c.sid), waking: w && !w.error ? { fresh: w.fresh } : undefined, wakeError: w?.error,
   };
 }
 export const offlineChats = () => A.allChats().filter((c) => !c.live && c.sid).map(offlineRow);

@@ -22,9 +22,11 @@ export interface Pane {
   command: string;
   path: string;
   attached: boolean;
+  title?: string;      // what the program in it calls its window
 }
 
 export interface ClaudeSession {
+  engine?: 'codex';    // unset = Claude Code. Codex sessions come from codex.ts and are view only
   id: string;          // Claude Code session id
   pid: number;
   paneId?: string;
@@ -53,10 +55,10 @@ export const TMUX = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/
 
 export function listPanes(): Pane[] {
   const sep = '<|>'; // plain text: tmux escapes control characters when no UTF-8 locale is set (launchd)
-  const fmt = ['#{pane_id}', '#{session_name}', '#{window_index}', '#{window_name}', '#{pane_pid}', '#{pane_current_command}', '#{pane_current_path}', '#{session_attached}'].join(sep);
-  return sh(TMUX, ['list-panes', '-a', '-F', fmt]).split('\n').filter((l) => l.split(sep).length === 8).map((l) => {
-    const [paneId, session, window, windowName, pid, command, path, att] = l.split(sep);
-    return { paneId, session, window, windowName, pid: Number(pid), command, path: path.replace(HOME, '~'), attached: att !== '0' };
+  const fmt = ['#{pane_id}', '#{session_name}', '#{window_index}', '#{window_name}', '#{pane_pid}', '#{pane_current_command}', '#{pane_current_path}', '#{session_attached}', '#{pane_title}'].join(sep);
+  return sh(TMUX, ['list-panes', '-a', '-F', fmt]).split('\n').filter((l) => l.split(sep).length >= 9).map((l) => {
+    const [paneId, session, window, windowName, pid, command, path, att, ...title] = l.split(sep);
+    return { paneId, session, window, windowName, pid: Number(pid), command, path: path.replace(HOME, '~'), attached: att !== '0', title: title.join(sep) };
   });
 }
 

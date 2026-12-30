@@ -25,7 +25,7 @@ function renderAgents() {
   const needs = live.filter((s) => s.state === 'waiting' || (s.state === 'idle' && asked.has(s.id)));
   const working = live.filter((s) => s.state === 'working'), idle = live.filter((s) => !needs.includes(s) && s.state !== 'working');
   const away = [...pinned.filter((s) => s.state === 'offline'), ...off];
-  const row = (s) => `<a class="mob-row ${s.state}" href="#s=${s.id}">${avatar(s)}<span class="mob-t"><span class="mob-n"><b>${esc(s.agent)}</b>${s.repo ? `<span class="mob-p">${esc(s.repo)}</span>` : ''}<span class="ts">${s.state === 'working' ? 'now' : esc(ago(s.lastAt || s.endedAt).replace(' ago', ''))}</span></span>
+  const row = (s) => `<a class="mob-row ${s.state}" href="#s=${s.id}">${avatar(s)}<span class="mob-t"><span class="mob-n"><b>${esc(s.agent)}${codexTag(s)}</b>${s.repo ? `<span class="mob-p">${esc(s.repo)}</span>` : ''}<span class="ts">${s.state === 'working' ? 'now' : esc(ago(s.lastAt || s.endedAt).replace(' ago', ''))}</span></span>
     <span class="mob-l">${esc(plain(s.state === 'working' ? s.nowDoing || s.lastText : s.lastText || s.title || ''))}</span></span></a>`;
   const part = (label, rows, cls = '') => (rows.length ? `<h2 class="${cls}">${label}</h2>${rows.map(row).join('')}` : '');
   const open = list.querySelector('details')?.open;
@@ -41,7 +41,7 @@ const plain = (t) => String(t).replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/
 // ── A chat's header and its tray ──────────────────────────────────────────────
 function phoneTop(s) {
   const r = convo?.repo;
-  $('topnav').innerHTML = `${HOME_BTN}${avatar(s)}<div class="who"><h1>${esc(s.agent)}</h1><div class="sub"><span class="mob-st ${s.state}">${STATE_LABEL[s.state]}</span>${r ? ` · ${r.pinned ? LOCK_SVG + ' ' : ''}${esc(r.name)}` : ''}</div></div>
+  $('topnav').innerHTML = `${HOME_BTN}${avatar(s)}<div class="who"><h1>${esc(s.agent)}${codexTag(s)}</h1><div class="sub"><span class="mob-st ${s.state}">${STATE_LABEL[s.state]}</span>${r ? ` · ${r.pinned ? LOCK_SVG + ' ' : ''}${esc(r.name)}` : ''}</div></div>
     <button class="icon-btn" id="mob-pad" aria-label="Notes and hopper">${PENCIL}</button><button class="icon-btn" id="mob-tray" aria-label="More">⋯</button>`;
   $('mob-pad').onclick = togglePad;
   $('mob-tray').onclick = () => (Tray.el ? closeTray() : openTray());
@@ -56,7 +56,7 @@ function openTray() {
   const el = document.createElement('div');
   el.className = 'tray-back';
   el.innerHTML = `<div class="tray" role="dialog" aria-label="More for this chat"><div class="tray-grid"><button data-t="board">Board</button><button data-t="insp">Project and files</button><button data-t="term">${esc(convo.session?.agent ?? 'Agent')}'s terminal</button><button data-t="shell">A shell on the Mini</button></div>
-    <div class="tray-status"></div><div class="tray-cmds">${NOW_CMDS.map(([c, d]) => `<button class="ask-cmd" data-run="${c}" title="${esc(d)}">${c}</button>`).join('')}</div></div>`;
+    <div class="tray-status"></div><div class="tray-cmds">${(viewOnly() ? [] : NOW_CMDS).map(([c, d]) => `<button class="ask-cmd" data-run="${c}" title="${esc(d)}">${c}</button>`).join('')}</div></div>`;
   document.body.append(el);
   Tray.el = el;
   const bar = $('statusbar'); if (bar) el.querySelector('.tray-status').append(bar);

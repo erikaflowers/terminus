@@ -23,6 +23,11 @@ const initial = (name) => esc(String(name || '?').replace(/^[^A-Za-z0-9]+/, '').
 const hasFace = (k) => !!k && !!host?.portraits?.includes(k);
 const face = (k) => `<img src="${BASE}portrait/${esc(k)}.jpg" alt="" loading="lazy" decoding="async">`;
 const avatar = (s) => `<span class="avatar${hasFace(s.agentKey) ? ' photo' : ''}" style="background:${color(s.agentKey)}">${hasFace(s.agentKey) ? face(s.agentKey) : initial(s.agent)}<span class="dot ${s.state}"></span></span>`;
+// Codex sessions (OpenAI's agent) sit beside Claude Code's, marked. View only so far: terminusd refuses to type into them.
+const isCodex = (s) => s?.engine === 'codex';
+const viewOnly = () => isCodex(convo?.session);
+const codexTag = (s) => (isCodex(s) ? '<span class="eng" title="A Codex session. Terminus shows it; type to it in its own terminal.">Codex</span>' : '');
+const codexOpts = (opts) => `<div class="view-opts">${opts.map((o) => `<div>${esc(o.n)}. ${esc(o.label)}</div>`).join('')}<div class="ts">Answer it in its own terminal.</div></div>`;
 const STATE_LABEL = { working: 'Working', waiting: 'Needs you', idle: 'Idle', offline: 'Offline' };
 
 function ago(iso) {
@@ -300,7 +305,7 @@ async function closeChat(sid, op) {
 function sessionBar(e) {
   const d = document.createElement('div');
   d.className = 'session-bar'; d.dataset.what = e.what;
-  const ver = e.from ? ` · Claude Code ${esc(e.from)} → ${esc(e.version)}` : '';
+  const ver = e.from ? ` · ${esc(e.app || 'Claude Code')} ${esc(e.from)} → ${esc(e.version)}` : '';
   const label = { ended: 'Session ended', started: 'New conversation', resumed: 'Picked up again', restarted: e.fresh ? 'Restarted with a new conversation' : 'Restarted' }[e.what] || e.what;
   d.innerHTML = `<span class="bar-t"><b>${label}</b> · ${esc(new Date(e.t).toLocaleDateString([], { month: 'short', day: 'numeric' }))}, ${esc(clock(e.t))}${ver}</span>${e.what === 'ended' ? '<span class="bar-acts" hidden></span>' : ''}`;
   return d;
@@ -315,6 +320,7 @@ function paintBars() {
     box.hidden = !on;
     if (!on) continue;
     const busy = s.waking || Act.busy(convo.id + ':wake');
+    if (isCodex(s)) { setHTML(box, `<span class="ts">To carry it on, in a terminal: <code>codex resume ${esc(s.id)}</code></span>`); continue; }
     if (setHTML(box, busy ? '<span class="spinner"></span> Starting…' : `${s.canResume ? '<button class="btn sm" data-wake="resume" title="Carry on this conversation">Resume</button>' : ''}<button class="btn sm ${s.canResume ? 'ghost' : ''}" data-wake="fresh" title="A new conversation in this same chat">Start fresh</button>`))
       for (const x of box.querySelectorAll('[data-wake]')) x.onclick = () => wakeChat(x.dataset.wake, x);
   }
@@ -429,7 +435,7 @@ function navRow(el, s, pinned) {
     : esc((s.lastText || s.title || s.cwd).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 100));
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
   const proj = s.repo ? ` <span class="nav-proj${s.focusLocked ? ' locked' : ''}" title="Focus: ${esc(s.repo)}${s.focusLocked ? ' (locked)' : ' (auto)'}">${s.focusLocked ? LOCK_SVG : ''}${esc(s.repo)}</span>` : '';
-  const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${extra}${proj}</span><span class="sub">${sub}</span></span>
+  const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${codexTag(s)}${extra}${proj}</span><span class="sub">${sub}</span></span>
     <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
     <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button>${s.state === 'offline' && !pinned ? '<button class="nav-close" title="Close this chat (its history is kept)" aria-label="Close chat">✕</button>' : ''}</span>`;
   if (setHTML(el, html)) {
@@ -452,7 +458,7 @@ function renderHome() {
     <div class="seg">${['table', 'cards'].map((v) => `<button data-view="${v}" class="${mapView === v ? 'on' : ''}">${v === 'table' ? 'Table' : 'Cards'}</button>`).join('')}</div></div>`;
   if (mapView === 'table') h += tableHTML();
   else for (const [name, list] of groups()) h += `<h2>${esc(name)}</h2><div class="cards">` + list.map(card).join('') + '</div>';
-  if (host.offline?.length) h += `<h2>Offline</h2><div class="panes">` + host.offline.map((s) => `<a class="pane" href="#s=${s.id}">${avatar(s)} <b>${esc(s.agent)}</b><br><span class="ts">since ${esc(ago(s.endedAt))}</span></a>`).join('') + '</div>';
+  if (host.offline?.length) h += `<h2>Offline</h2><div class="panes">` + host.offline.map((s) => `<a class="pane" href="#s=${s.id}">${avatar(s)} <b>${esc(s.agent)}${codexTag(s)}</b><br><span class="ts">since ${esc(ago(s.endedAt))}</span></a>`).join('') + '</div>';
   if (host.panes.length) h += `<h2>Other tmux panes</h2><div class="panes">` + host.panes.map((p) => `<div class="pane"><b>${esc(p.session)}</b> · ${esc(p.windowName)}<br><span class="chip">${esc(p.command)}</span> <span class="ts">${esc(p.path)}</span></div>`).join('') + '</div>';
   const keep = $('center').scrollTop;
   $('center').innerHTML = h + '</div>';
@@ -477,19 +483,20 @@ function tableHTML() {
       const p = parsePrompt(s.prompt);
       latest = `<div class="q">❓ ${esc(p.question)}</div>`;
       const lk = Act.busy(s.id + ':answer'), ph = Act.phase(s.id + ':answer'), who = rowAnswer[s.id];
-      actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button></div>`;
+      if (isCodex(s)) actions = codexOpts(p.opts);
+      else actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button></div>`;
     } else if (s.state === 'working') latest = `<div class="now">⟳ ${esc(s.nowDoing || 'Working…')}</div>`;
     if (running(s).length) latest += `<div class="row-missions">${running(s).map((x) => missionRow(s.id, x)).join('')}</div>`;
     else latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
     return `<tr class="${s.state}">
       <td class="c-light"><span class="dot ${s.state}"></span></td>
-      <td class="c-agent"><a href="#s=${s.id}">${avatar(s)}<span><b>${esc(s.agent)}</b><span class="ts">${esc(s.tmux || '')}</span></span></a></td>
+      <td class="c-agent"><a href="#s=${s.id}">${avatar(s)}<span><b>${esc(s.agent)}${codexTag(s)}</b><span class="ts">${esc(s.tmux || '')}</span></span></a></td>
       <td class="c-repo">${s.repo ? `<span class="repo-chip">⎇ ${esc(s.repo)}</span>` : '<span class="muted">—</span>'}<div class="ts">${esc(s.title || '')}</div></td>
       <td class="c-latest">${latest}${actions}</td>
       <td class="c-when">${esc(ago(s.lastAt))}</td>
       <td class="c-act">
-        <form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm${Act.cls(s.id + ':send')}" type="submit" ${Act.busy(s.id + ':send') ? 'disabled' : ''}>${Act.busy(s.id + ':send') ? 'Sending…' : 'Send'}</button></form>
-        <div class="row-btns">${s.state === 'working' || Act.busy(s.id + ':stop') ? `<button class="btn sm ghost${Act.cls(s.id + ':stop')}" data-key="Escape" data-sid="${s.id}" ${Act.busy(s.id + ':stop') ? 'disabled' : ''}>${Act.busy(s.id + ':stop') ? 'Stopping…' : 'Stop'}</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
+        ${isCodex(s) ? '<div class="ts">View only</div>' : `<form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm${Act.cls(s.id + ':send')}" type="submit" ${Act.busy(s.id + ':send') ? 'disabled' : ''}>${Act.busy(s.id + ':send') ? 'Sending…' : 'Send'}</button></form>`}
+        <div class="row-btns">${!isCodex(s) && (s.state === 'working' || Act.busy(s.id + ':stop')) ? `<button class="btn sm ghost${Act.cls(s.id + ':stop')}" data-key="Escape" data-sid="${s.id}" ${Act.busy(s.id + ':stop') ? 'disabled' : ''}>${Act.busy(s.id + ':stop') ? 'Stopping…' : 'Stop'}</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
       </td></tr>`;
   }).join('');
   return `<div class="table-bar"><label class="muted">Sort <select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === mapSort ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
@@ -539,7 +546,7 @@ function bindMap(focusId, caret) {
 function card(s) {
   const prs = s.prs.length ? `<span class="chip">${s.prs.length} PR${s.prs.length > 1 ? 's' : ''}</span>` : '';
   return `<a class="card" href="#s=${s.id}" style="--c:${color(s.agentKey)}">
-    <div class="card-top">${avatar(s)}<span class="card-name">${esc(s.agent)}</span><span class="pill ${s.state}">${STATE_LABEL[s.state]}</span></div>
+    <div class="card-top">${avatar(s)}<span class="card-name">${esc(s.agent)}${codexTag(s)}</span><span class="pill ${s.state}">${STATE_LABEL[s.state]}</span></div>
     ${s.title ? `<div class="card-title">${esc(s.title)}</div>` : ''}
     <div class="card-now">${esc(s.nowDoing || '—')}</div>
     <div class="card-meta">${missionsChip(s)}${s.branch ? `<span class="chip">${esc(s.branch)}</span>` : ''}${prs}<span>${esc(ago(s.lastAt))}</span>${s.tmux ? `<span>tmux ${esc(s.tmux)}</span>` : ''}</div>
@@ -701,7 +708,7 @@ function renderPrompt() {
   const b = (k, label, primary) => `<button class="btn ${primary ? '' : 'ghost'}${ans === k ? ' is-' + (phase || 'traversing') : ''}" data-k="${k}" ${ans ? 'disabled' : ''}>${label}</button>`;
   const peer = /wants to (message|send)|message from|from another session/i.test(body);
   const html = `<div class="prompt-card${ans ? ' answering' : ''}${peer ? ' urgent' : ''}"><div class="prompt-head">${esc(convo.session.agent)} ${peer ? 'is holding a message from another session (it expires after 5 minutes)' : 'is asking'}${ans ? `<span class="prompt-state">${phase === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div><pre>${esc(body)}</pre>
-    <div class="prompt-opts">${opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('')}${b('Escape', 'Esc')}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
+    <div class="prompt-opts">${viewOnly() ? codexOpts(opts) : opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('') + b('Escape', 'Esc')}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
   if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
 
@@ -758,7 +765,7 @@ function sentNode(e) {
   d.className = 'msg-sent';
   const sid = e.sid || convo?.id;
   const href = (f) => `${BASE}api/sent?sid=${encodeURIComponent(sid)}&path=${encodeURIComponent(f)}`;
-  d.innerHTML = `<div class="sent-head">📎 Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
+  d.innerHTML = `<div class="sent-head">${e.made ? 'Made a picture' : `📎 Sent you ${e.files.length === 1 ? 'a file' : e.files.length + ' files'}`}</div>${e.caption ? `<div class="sent-cap">${md(e.caption)}</div>` : ''}
     <div class="msg-files">${e.files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${href(f)}" target="_blank" rel="noopener"><img src="${href(f)}" alt="${esc(f.split('/').pop())}" loading="lazy"></a>`
       : /\.md$/i.test(f) ? `<button class="att" data-sentmd="${esc(f)}">📄 <span class="att-n">${esc(f.split('/').pop())}</span></button>`
@@ -780,7 +787,7 @@ function eventNode(e) {
     const rw = document.createElement('button');
     rw.className = 'rewind-btn'; rw.title = 'Rewind to before this message'; rw.textContent = '↶';
     rw.onclick = (ev) => { ev.stopPropagation(); rewindTo(e, rw); };
-    if (!e.sid || e.sid === convo?.id) d.appendChild(rw); // Claude Code can only rewind the conversation it has open
+    if (!viewOnly() && (!e.sid || e.sid === convo?.id)) d.appendChild(rw); // Claude Code can only rewind the conversation it has open
     if (files.length) d.insertAdjacentHTML('beforeend', `<div class="msg-files">${files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener"><img src="${BASE}api/upload?path=${encodeURIComponent(f)}" alt="" loading="lazy"></a>`
       : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);
@@ -965,7 +972,7 @@ function renderTop() {
   if (!s) return;
   if (phone()) return phoneTop(s);
   $('topnav').innerHTML = `<button class="icon-btn back-btn" onclick="location.hash=''" aria-label="Back">‹</button>${avatar(s)}
-    <div class="who"><h1>${esc(s.agent)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
+    <div class="who"><h1>${esc(s.agent)}${codexTag(s)}${s.title ? ` <span style="font-weight:400;color:var(--text-muted)">· ${esc(s.title)}</span>` : ''}</h1>
     <div class="sub">${convo?.repo ? `<span class="repo-chip" title="Focus${convo.repo.pinned ? ' (locked)' : ' (auto: last touched)'}">${convo.repo.pinned ? LOCK_SVG : '⎇'} ${esc(convo.repo.name)}${convo.repo.branch ? ' · ' + esc(convo.repo.branch) : ''}</span> ` : ''}${esc(s.cwd)}${s.tmux ? ' · tmux ' + esc(s.tmux) : ''}</div></div>
     <span class="pill ${s.state}">${STATE_LABEL[s.state]}</span>
     <button class="icon-btn phone-only" onclick="toggleShell()" aria-label="Terminal" title="Terminal: a plain shell on the Mini">&gt;_</button>
@@ -1046,13 +1053,13 @@ function renderInspector() {
     <div class="insp-sec"><h3>PRs from this session</h3><div class="list">${prs}</div></div>
     <div class="insp-sec"><h3>Files changed</h3><div class="list">${files}</div></div>
     <div class="insp-sec"><h3>Links</h3><div class="list">${links}</div></div>
-    <div class="insp-sec"><h3>Past conversations here</h3><details class="past"><summary>Show</summary><div class="past-list" data-past="${esc(s.cwd)}"></div></details></div>
+    ${isCodex(s) ? '' : `<div class="insp-sec"><h3>Past conversations here</h3><details class="past"><summary>Show</summary><div class="past-list" data-past="${esc(s.cwd)}"></div></details></div>`}
     <div class="insp-sec"><h3>Session</h3><dl class="kv">
       <dt>Folder</dt><dd>${esc(s.cwd)}</dd><dt>Branch</dt><dd>${esc(s.branch || '—')}</dd>
       <dt>tmux</dt><dd>${esc(s.tmux || '—')} ${esc(s.pane || '')}</dd><dt>Model</dt><dd>${esc(s.model || '—')}</dd>
-      <dt>Claude</dt><dd>${esc(s.version || '')}${s.update ? ` <span class="muted">(${esc(s.update)} installed)</span>` : ''}</dd>${s.state === 'offline' ? `<dt>Ended</dt><dd>${s.endedAt ? esc(new Date(s.endedAt).toLocaleString()) : '—'}</dd>` : `<dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>`}
+      <dt>${isCodex(s) ? 'Codex' : 'Claude'}</dt><dd>${esc(s.version || '')}${s.update ? ` <span class="muted">(${esc(s.update)} installed)</span>` : ''}</dd>${s.state === 'offline' ? `<dt>Ended</dt><dd>${s.endedAt ? esc(new Date(s.endedAt).toLocaleString()) : '—'}</dd>` : `<dt>Started</dt><dd>${s.startedAt ? esc(new Date(s.startedAt).toLocaleString()) : '—'}</dd>`}
     </dl>${s.tmux ? `<div class="soon" style="margin-top:8px">From any terminal: <code>attach ${esc(s.tmux)}</code></div>` : ''}
-    <div class="insp-acts"><button class="btn sm ghost" data-restart="1" data-pop="1">${s.update ? 'Update & restart…' : 'Restart…'}</button><button class="btn sm ghost" data-end="1">End session…</button></div></div>`.replace(/<div class="insp-acts">.*?<\/div>/s, (x) => (s.state !== 'offline' ? x : `<div class="insp-acts">${s.canResume ? '<button class="btn sm ghost" data-wake="resume">Resume</button>' : ''}<button class="btn sm ghost" data-wake="fresh">Start fresh</button><button class="btn sm ghost" data-closechat="1">${s.closed ? 'Reopen in the sidebar' : 'Close chat'}</button></div>`));
+    <div class="insp-acts"><button class="btn sm ghost" data-restart="1" data-pop="1">${s.update ? 'Update & restart…' : 'Restart…'}</button><button class="btn sm ghost" data-end="1">End session…</button></div></div>`.replace(/<div class="insp-acts">.*?<\/div>/s, (x) => (s.state !== 'offline' ? (isCodex(s) ? '' : x) : `<div class="insp-acts">${isCodex(s) ? '' : `${s.canResume ? '<button class="btn sm ghost" data-wake="resume">Resume</button>' : ''}<button class="btn sm ghost" data-wake="fresh">Start fresh</button>`}<button class="btn sm ghost" data-closechat="1">${s.closed ? 'Reopen in the sidebar' : 'Close chat'}</button></div>`));
   // Don't redraw under her cursor, except when the session itself went on- or offline.
   if (main.dataset.html !== html && (!main.contains(document.activeElement) || main.dataset.state !== s.state)) { main.dataset.state = s.state; main.innerHTML = html; main.dataset.html = html; bindRepo(main); bindMissions(main); bindInspActs(main);
     const pd = main.querySelector('details.past'); if (pd) pd.addEventListener('toggle', () => pd.open && pastList(pd.querySelector('.past-list'), pd.querySelector('.past-list').dataset.past), { once: true }); }
@@ -1194,6 +1201,7 @@ async function loadProjList() {
 function renderFocus(box) {
   if (!box || !convo?.session) return;
   const r = convo.repo, s = convo.session;
+  if (isCodex(s)) { box.innerHTML = box.dataset.html = ''; return; } // setting it does nothing until Codex is told
   if (!projList) loadProjList().then(() => projList && renderFocus(box));
   const sel = r?.pinned ? r.dir : '';
   const recent = r?.candidates ?? [];

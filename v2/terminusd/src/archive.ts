@@ -90,7 +90,7 @@ export function store(chat: string, sid: string, evs: { eid: string; ev: any }[]
 }
 
 /** The bars across a chat: a session started, ended or was restarted. */
-export function mark(chat: string, sid: string, what: 'ended' | 'started' | 'resumed' | 'restarted', t: string, more: { version?: string; from?: string; fresh?: boolean } = {}, id = `${sid}:${t}`) {
+export function mark(chat: string, sid: string, what: 'ended' | 'started' | 'resumed' | 'restarted', t: string, more: { version?: string; from?: string; fresh?: boolean; app?: string } = {}, id = `${sid}:${t}`) {
   store(chat, sid, [{ eid: `${what}:${id}`, ev: { t, kind: 'session', what, ...more } }]);
 }
 
