@@ -632,6 +632,10 @@ html[data-net="stale"] .composer-hint::before { content: 'Catching up with the h
 .sent-cap > :first-child { margin-top: 0; } .sent-cap > :last-child { margin-bottom: 0; }
 button.att { cursor: pointer; }
 
+/* ── When a message was sent. The day is on the line between days; notes folded into a work block go without. ── */
+.chat > [data-at]::after { content: attr(data-at); display: block; margin-top: 4px; font: 11.5px/1.3 var(--font-body, inherit); font-variant-numeric: tabular-nums; opacity: .68; }
+.chat > .msg-user[data-at]::after { text-align: right; }
+
 /* ── Rewind ──────────────────────────────────────────────────────────────── */
 .msg-user { position: relative; }
 .rewind-btn { position: absolute; left: -30px; top: 6px; width: 24px; height: 24px; border-radius: calc(6px * var(--round)); color: var(--text-muted); opacity: 0; font-size: 14px; }

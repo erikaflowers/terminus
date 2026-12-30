@@ -485,7 +485,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   if (path === '/api/shell' || path.startsWith('/api/shell/')) return shellGet(req, res, path, url.searchParams, who.who, (o, c) => json(res, o, c));
   if (path === '/api/alerts') return json(res, { ...alerts.status(), app: phoneapp.build() });
   const al = path.match(/^\/api\/alerts\/([0-9a-f]{12})$/);
-  if (al) { const a = alerts.get(al[1]); return json(res, a ?? { error: 'no such alert' }, a ? 200 : 404); }
+  if (al) { const a = alerts.get(al[1]); console.log(`${new Date().toISOString()} ${who.who} read alert ${al[1]}${a ? '' : ' (not known)'}`); return json(res, a ?? { error: 'no such alert' }, a ? 200 : 404); }
   if ((path === '/app' || path.startsWith('/app/')) && phoneapp.serve(path, res)) return;
   if (path === '/api/prefs') return json(res, getPrefs());
   if (path === '/api/focus') {

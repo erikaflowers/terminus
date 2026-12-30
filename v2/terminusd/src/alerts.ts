@@ -22,6 +22,7 @@ const URL_ = process.env.TERMINUS_URL ?? 'https://julians-mac-mini.taila3dc77.ts
 
 const AWAY = Number(process.env.TERMINUS_ALERTS_AWAY ?? 90_000); // no sign of her in Terminus for this long: she's away
 const STALE = 15 * 60_000;    // a question that was already this old when first seen isn't news
+const GRACE = Number(process.env.TERMINUS_ALERTS_GRACE ?? 12_000); // gone from the screen this long: it's settled. One odd scan mustn't take an alert off her phone
 const MOST = 1500;            // characters of question an alert can show
 
 export interface Option { n: string; label: string }
@@ -32,7 +33,7 @@ export interface Ask {
   title: string; body: string; options: Option[];
   reply?: string;             // she can type an answer; this is the field's hint
 }
-interface Alert extends Ask { id: string; sentAt: number; closed?: string; answering?: boolean; telegram?: number }
+interface Alert extends Ask { id: string; sentAt: number; goneAt?: number; closed?: string; answering?: boolean; telegram?: number }
 interface Device { token: string; env: string; topic: string; name: string; host?: string; at: string }
 let store: { on: boolean; devices: Device[]; seen: string[]; alerts: Alert[] } = { on: true, devices: [], seen: [], alerts: [] };
 let first = true;             // nothing saved yet: what's open now is old news
@@ -66,7 +67,12 @@ export function look(open: Ask[]) {
   if (!store.on) return;
   const now = Date.now(), keys = new Set(open.map((o) => o.key));
   let dirty = false;
-  for (const a of store.alerts) if (!a.closed && !a.answering && !keys.has(a.key)) { close(a, 'Answered in Terminus.'); dirty = true; }
+  for (const a of store.alerts) {
+    if (a.closed || a.answering) continue;
+    if (keys.has(a.key)) { delete a.goneAt; continue; }
+    a.goneAt ??= now;
+    if (now - a.goneAt >= GRACE) { close(a, 'Answered in Terminus.'); dirty = true; }
+  }
   for (const o of open) {
     if (store.seen.includes(o.key)) continue;
     if (!first && now - o.at < STALE && now - hereAt < AWAY) continue; // she may see it herself; look again next time
@@ -104,6 +110,7 @@ async function deliver(a: Alert) {
 /** It's settled: take the buttons away wherever it was shown. */
 function close(a: Alert, how: string) {
   a.closed = how;
+  host.log(`alert ${a.id} (${a.agent}) over: ${how}`);
   if (a.telegram) bot('settle', { message_id: a.telegram, title: a.title, body: a.body, how }).catch((e) => host.log(`alert ${a.id}: Telegram message not updated: ${e.message}`));
   else for (const d of phones()) void apns.push({ device: d.token, env: d.env, topic: d.topic, type: 'background', payload: { aps: { 'content-available': 1 }, closed: a.id, sid: a.sid } });
 }

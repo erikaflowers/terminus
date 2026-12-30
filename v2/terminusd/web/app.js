@@ -906,7 +906,8 @@ function buildNodes(events, state) {
     }
     if (e.kind === 'tool' && e.name === 'SendUserFile' && e.files?.length) {
       // Files the agent handed her: shown as attachments in the conversation, not as a tool step.
-      frag.appendChild(sentNode(e)); state.toolsEl = null; state.since = [];
+      const sn = sentNode(e); if (e.t) sn.dataset.at = clock(e.t);
+      frag.appendChild(sn); state.toolsEl = null; state.since = [];
       continue;
     }
     if (e.kind === 'tool') {
@@ -923,6 +924,7 @@ function buildNodes(events, state) {
     }
     const n = eventNode(e);
     if (n) {
+      if (e.t && /^msg-/.test(n.className)) n.dataset.at = clock(e.t); // shown under the message (app.css)
       frag.appendChild(n);
       if (e.kind === 'assistant' && state.toolsEl) (state.since ||= []).push(n);
       else if (state.toolsEl && (e.kind === 'user' || e.kind === 'peer' || e.kind === 'compact' || e.kind === 'command' || e.kind === 'session')) { state.toolsEl = null; state.since = []; }
