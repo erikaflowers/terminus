@@ -13,7 +13,7 @@ function sendMode() {
   if (/^\/btw\s+\S/.test(v)) return 'side';
   if (s?.state !== 'working' || s.restarting) return null;
   if (/^[\/!]/.test(v)) return 'command';
-  if (attList().length) return 'message'; // a side question can't open files
+  if (isCodex(s) || attList().length) return 'message'; // Codex has no side questions here; and one can't open files
   return convo.sendAs || 'side';
 }
 
@@ -31,8 +31,8 @@ function renderAsk() {
   box.classList.toggle('side', mode === 'side');
   const name = (s?.agent ?? 'the agent').replace(/ \(.*\)$/, ''); // short, so it fits on a phone
   ta.placeholder = s?.state === 'offline' ? `${name} is offline` : mode === 'side' ? (phone() ? `Ask ${name}…` : `Side question for ${name}…`) : working && !phone() ? `Message ${name} (read at the next step)…` : `Message ${name}…`;
-  pills.hidden = !working;
-  if (!working) return;
+  pills.hidden = !working || isCodex(s);
+  if (pills.hidden) return;
   const files = attList().length > 0;
   const html = `<span class="ask-seg"><button type="button" class="${mode === 'side' ? 'on' : ''}" data-as="side" ${files ? 'disabled title="A side question can\'t open files"' : 'title="Answered now from what the agent already knows. Doesn\'t interrupt it, and it won\'t act on it."'}>Side question</button><button type="button" class="${mode === 'message' ? 'on' : ''}" data-as="message" title="A real message: the agent reads it at its next step and acts on it (⌘↩)">Message</button></span>${NOW_CMDS.map(([c, d]) => `<button type="button" class="ask-cmd" data-run="${c}" title="${esc(d)}">${c}</button>`).join('')}`;
   if (setHTML(pills, html)) {

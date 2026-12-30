@@ -169,10 +169,39 @@ peers.who = ({ pid, title }) => {
   return c && { agent: c.agent, agentKey: c.agent_key };
 };
 
-/** Codex sessions are view only for now: every route that would act on one answers with this. */
-const VIEW_ONLY = (agent: string) => `${agent} runs on Codex, and Terminus can only show Codex chats for now. Type to it in its own terminal.`;
+/** What Terminus can't do to a Codex chat (yet): restart, end, resume, rewind, focus, side questions, modes. */
+const NOT_CODEX = (agent: string) => `${agent} runs on Codex, and Terminus can't do that with Codex chats yet. Use its terminal.`;
+const choiceOf = (s: ClaudeSession) => (s.engine === 'codex' && s.waiting ? codex.codexChoice(s.id) : undefined);
+/** What the app can do to a Codex session. Each one is Codex's own request; only the Terminal's keys go to the pane. */
+async function actCodex(s: ClaudeSession, what: string, body: any, log: (s: string) => void): Promise<object> {
+  const to = `${s.agent} (${s.tmuxSession}, codex)`, t = codexT(s.id);
+  if (what === 'keys') {
+    if (!s.paneId) throw new Error('its terminal is closed');
+    await withPane(s.paneId, () => sendRaw(s.paneId!, body.keys));
+    log(`keys x${Array.isArray(body.keys) ? body.keys.length : 0} -> ${to}`);
+    return {};
+  }
+  if (!['send', 'key', 'answer', 'model', 'effort'].includes(what) || (what === 'key' && body.key !== 'Escape')) throw Object.assign(new Error(NOT_CODEX(s.agent)), { code: 'not-codex' });
+  if (!codex.codexReach(s.id)) throw Object.assign(new Error(`Terminus can't reach ${s.agent} through Codex's service. Type to it in its terminal.`), { code: 'view-only' });
+  if (what === 'send') {
+    const text = String(body.text ?? '').replace(/\r\n?/g, '\n');
+    if (!text.trim()) throw new Error('empty message');
+    const r = await codex.codexSend(s.id, text);
+    log(`send ${to} ${text.length} chars${r.added ? ' (added to its job)' : ''}`);
+    return r;
+  }
+  if (what === 'key') { transcriptFor(s); await codex.codexStop(s.id, t?.codex.turn); log(`stop -> ${to}`); return {}; }
+  if (what === 'answer') { const l = await codex.codexAnswer(s.id, String(body.id ?? ''), Number(body.option)); log(`answer "${l.slice(0, 24)}" -> ${to}`); return {}; }
+  codex.codexPick(s.id, t, what === 'model' ? { model: String(body.model ?? '') } : { effort: String(body.effort ?? '') });
+  log(`${what} ${body.model ?? body.effort} (next message) -> ${to}`);
+  return {};
+}
 const codexT = (id: string) => { const t = transcripts.get(id); return t instanceof CodexTranscript ? t : undefined; };
-const statusOf = (s: ClaudeSession): Status | null => (s.engine === 'codex' ? codex.codexStatus(codexT(s.id)) : readStatus(s.id));
+const statusOf = (s: ClaudeSession): Status | null => {
+  if (s.engine !== 'codex') return readStatus(s.id);
+  const st = codex.codexStatus(codexT(s.id));
+  return st && { ...st, next: codex.codexNext(s.id) };
+};
 const promptOf = (s: ClaudeSession): string[] => (s.engine === 'codex' ? codex.codexPrompt(s.paneId!) : promptLines(s.paneId!)).map(redact);
 codex.host.changed = (id) => rescanSoon({ sid: id, event: 'codex' });
 
@@ -257,7 +286,7 @@ function summary(s: ClaudeSession) {
   const t = transcripts.get(s.id);
   const m = t?.meta;
   return {
-    id: s.id, engine: s.engine, chat: chatKeyOf(s), agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
+    id: s.id, engine: s.engine, canType: s.engine ? codex.codexReach(s.id) : undefined, chat: chatKeyOf(s), agent: s.agent, agentKey: s.agentKey, group: s.group, cwd: s.cwd,
     tmux: s.tmuxSession, pane: s.paneId, pid: s.pid, version: s.version, startedAt: s.startedAt,
     state: state(s, t), status: s.status, restarting: s.restarting,
     update: !s.engine && installed && s.version && installed !== s.version ? installed : undefined,
@@ -341,7 +370,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       host: HOST, scannedAt, providers: providerStatus, portraits: portraitKeys(),
       sessions: sessions.map((s) => {
         const x: any = { ...summary(s), seq: archive.span(chatKeyOf(s)).last };
-        if (s.waiting && s.paneId) { try { x.prompt = promptOf(s); } catch { /* gone */ } }
+        if (s.waiting && s.paneId) { try { x.choice = choiceOf(s); x.prompt = promptOf(s); } catch { /* gone */ } }
         return x;
       }),
       ...(({ open, closed }) => ({ offline: open.map((c) => ({ ...c, seq: archive.span(c.chat).last })), closed }))(offlineLists()),
@@ -386,7 +415,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       session: summary(s),
       status: statusOf(s),
       chrome: ch,
-      prompt,
+      prompt, choice: choiceOf(s),
       ask: s.waiting ? t?.meta.pending ?? null : null,
       aside: asides.has(s.id) ? { q: asides.get(s.id)!.q, at: asides.get(s.id)!.at } : null,
       repo: info ? { ...info, pinned: choice.pinned, focusBy: choice.by, focusSince: choice.since, candidates: choice.candidates.map((d) => ({ dir: d, name: base(d) })) } : null,
@@ -477,7 +506,8 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       scr.chrome.input.text = redact(scr.chrome.input.text);
       return json(res, { ...scr, pane: s.paneId, tmux: s.tmuxSession });
     }
-    if (s.engine && sub[2] !== 'files') return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
+    if (s.engine && sub[2] === 'commands') return json(res, { commands: [{ name: 'compact', desc: 'Summarize the chat so far to free up context', kind: 'built-in' }, { name: 'model', desc: 'Choose the model and effort', kind: 'built-in' }] });
+    if (s.engine && sub[2] === 'models') return json(res, codex.codexModels(s.id, codexT(s.id)));
     if (sub[2] === 'commands') return json(res, { commands: commandsFor(cwd, repoChoice(s).dir) });
     if (sub[2] === 'models') return json(res, { ...knownModels(s.version), efforts: EFFORTS, current: readStatus(s.id) });
     filesFor(url.searchParams.get('q') ?? '', cwd, repoChoice(s).dir).then((files) => json(res, { files })).catch(() => json(res, { files: [] }));
@@ -556,7 +586,7 @@ function handle(req: IncomingMessage, res: ServerResponse) {
       if (st0 === 'waiting') {
         let prompt: string[] | undefined;
         if (s.paneId) { try { prompt = promptOf(s); } catch { /* gone */ } }
-        decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt, ask: m?.pending ?? null });
+        decisions.push({ ...base0, kind: 'prompt', since: base0.lastAt, prompt, choice: choiceOf(s), ask: m?.pending ?? null });
       } else if (st0 === 'working') {
         inflight.push({ ...base0, since: m?.lastUserAt });
         continue;
@@ -620,7 +650,12 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     if (m) {
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
-      if (s.engine) return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
+      if (s.engine) {
+        if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question open. Answer it first, then send.` }, 409);
+        const t0 = Date.now(), r = await actCodex(s, m[2], body, log);
+        setTimeout(scan, 300);
+        return json(res, { ok: true, ...r, chrome: codex.codexChrome(codexT(s.id)), ms: Date.now() - t0 });
+      }
       if (!s.paneId) return json(res, { error: 'this session has no tmux pane to type into' }, 409);
       // The Terminal still works while it restarts (to see or fix a stuck one); nothing else does.
       if (s.restarting && m[2] !== 'keys') return json(res, { error: `${s.agent} is restarting.`, code: 'restarting' }, 409);
@@ -754,7 +789,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       }
       if (body.op !== 'resume' && body.op !== 'fresh') return json(res, { error: 'bad op' }, 400);
       if (c.live) return json(res, { error: `${c.agent} is already running.`, code: 'live' }, 409);
-      if (engineOf(c) === 'codex') return json(res, { error: VIEW_ONLY(c.agent), code: 'view-only' }, 409);
+      if (engineOf(c) === 'codex') return json(res, { error: NOT_CODEX(c.agent), code: 'not-codex' }, 409);
       const w0 = waking.get(key);
       if (w0 && !w0.error) return json(res, { error: `${c.agent} is already starting.`, code: 'waking' }, 409);
       if (!c.tmux) return json(res, { error: "This chat didn't run in tmux, so it can't be started from here." }, 409);
@@ -785,7 +820,7 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
       const off = pin && !sessions.some((x) => x.id === pin[1]) ? archive.chatOfSession(pin[1]) : undefined;
       const s = off && archive.getChat(off) ? asSession(archive.getChat(off)!) : pin ? sessions.find((x) => x.id === pin[1]) : sessions.find((x) => (body.sid && x.id === body.sid) || (body.pane && x.paneId === body.pane));
       if (!s) return json(res, { error: 'no such session (is this a Terminus-visible tmux chat?)' }, 404);
-      if (s.engine) return json(res, { error: VIEW_ONLY(s.agent), code: 'view-only' }, 409);
+      if (s.engine) return json(res, { error: NOT_CODEX(s.agent), code: 'not-codex' }, 409);
       let dir: string | null = null;
       if (body.dir) dir = projectDirOf(String(body.dir));
       else if (body.project && body.project !== 'auto') dir = await projectNamed(String(body.project));

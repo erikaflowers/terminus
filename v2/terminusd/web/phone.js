@@ -56,7 +56,7 @@ function openTray() {
   const el = document.createElement('div');
   el.className = 'tray-back';
   el.innerHTML = `<div class="tray" role="dialog" aria-label="More for this chat"><div class="tray-grid"><button data-t="board">Board</button><button data-t="insp">Project and files</button><button data-t="term">${esc(convo.session?.agent ?? 'Agent')}'s terminal</button><button data-t="shell">A shell on the Mini</button></div>
-    <div class="tray-status"></div><div class="tray-cmds">${(viewOnly() ? [] : NOW_CMDS).map(([c, d]) => `<button class="ask-cmd" data-run="${c}" title="${esc(d)}">${c}</button>`).join('')}</div></div>`;
+    <div class="tray-status"></div><div class="tray-cmds">${(isCodex(convo.session) ? [] : NOW_CMDS).map(([c, d]) => `<button class="ask-cmd" data-run="${c}" title="${esc(d)}">${c}</button>`).join('')}</div></div>`;
   document.body.append(el);
   Tray.el = el;
   const bar = $('statusbar'); if (bar) el.querySelector('.tray-status').append(bar);

@@ -11,6 +11,7 @@ import { clip, tidy, Transcript, MAX_RESULT } from './transcript.ts';
 
 export interface CodexFacts {
   model?: string; effort?: string; sandbox?: string; asks?: string; plan?: boolean; version?: string;
+  turn?: string; // the job it's on, or was on last
   tokens?: number; window?: number; limits?: any; at?: number;
   busy: boolean; // from the file alone: a job started and hasn't ended. The live answer is Codex's own (codex.ts)
 }
@@ -40,7 +41,7 @@ export class CodexTranscript extends Transcript {
       default: return;
     }
     switch (p.type) {
-      case 'task_started': c.busy = true; c.plan = p.collaboration_mode_kind === 'plan'; delete this.meta.nowDoing; return;
+      case 'task_started': c.busy = true; c.turn = p.turn_id; c.plan = p.collaboration_mode_kind === 'plan'; delete this.meta.nowDoing; return;
       case 'task_complete': c.busy = false; return;
       case 'turn_aborted':
         c.busy = false;
@@ -71,7 +72,7 @@ export class CodexTranscript extends Transcript {
     switch (i.type) {
       case 'UserMessage': {
         const said = (i.content ?? []).map((x: any) => x.type === 'text' ? x.text
-          : /image/i.test(x.type) ? `[image${x.path ? ' ' + String(x.path).split('/').pop() : ''}]` : /audio/i.test(x.type) ? '[audio]' : x.name ? `@${x.name}` : '').filter(Boolean).join('\n');
+          : x.path?.includes('/.terminus/uploads/') ? `@${x.path}` : /image/i.test(x.type) ? `[image${x.path ? ' ' + String(x.path).split('/').pop() : ''}]` : /audio/i.test(x.type) ? '[audio]' : x.name ? `@${x.name}` : '').filter(Boolean).join('\n');
         this.userText(t, said);
         return;
       }

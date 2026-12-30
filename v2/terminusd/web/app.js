@@ -23,11 +23,23 @@ const initial = (name) => esc(String(name || '?').replace(/^[^A-Za-z0-9]+/, '').
 const hasFace = (k) => !!k && !!host?.portraits?.includes(k);
 const face = (k) => `<img src="${BASE}portrait/${esc(k)}.jpg" alt="" loading="lazy" decoding="async">`;
 const avatar = (s) => `<span class="avatar${hasFace(s.agentKey) ? ' photo' : ''}" style="background:${color(s.agentKey)}">${hasFace(s.agentKey) ? face(s.agentKey) : initial(s.agent)}<span class="dot ${s.state}"></span></span>`;
-// Codex sessions (OpenAI's agent) sit beside Claude Code's, marked. View only so far: terminusd refuses to type into them.
+// Codex sessions (OpenAI's agent) sit beside Claude Code's, marked. canType: terminusd can reach it through Codex's service.
 const isCodex = (s) => s?.engine === 'codex';
-const viewOnly = () => isCodex(convo?.session);
-const codexTag = (s) => (isCodex(s) ? '<span class="eng" title="A Codex session. Terminus shows it; type to it in its own terminal.">Codex</span>' : '');
-const codexOpts = (opts) => `<div class="view-opts">${opts.map((o) => `<div>${esc(o.n)}. ${esc(o.label)}</div>`).join('')}<div class="ts">Answer it in its own terminal.</div></div>`;
+const noReach = (s) => isCodex(s) && !s.canType;
+const viewOnly = () => noReach(convo?.session);
+const codexTag = (s) => (isCodex(s) ? '<span class="eng" title="This one runs on Codex, OpenAI’s coding agent">Codex</span>' : '');
+const codexOpts = (opts) => `<div class="view-opts">${opts.map((o) => `<div>${esc(o.n)}. ${esc(o.label)}</div>`).join('')}<div class="ts">Answer it in the Terminal.</div></div>`;
+/** What an agent is asking: a Codex approval comes with everything it's about (choice), the rest is read off the screen. */
+const dialog = (x) => (x.choice ? { opts: x.choice.options, question: x.choice.title, body: '' } : parsePrompt(x.prompt));
+const dialogKey = (x) => (x?.choice ? x.choice.id : JSON.stringify(x?.prompt || null));
+const canAnswer = (x) => !isCodex(x) || !!x.choice?.options.length;
+const answerCall = (sid, k, choice) => (choice ? api(`api/session/${sid}/answer`, { id: choice.id, option: Number(k) }) : api(`api/session/${sid}/key`, { key: k }));
+function choiceHTML(c) {
+  const line = (l) => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : 'ctx'}">${esc(l)}</span>`;
+  const diff = (f) => (f.kind === 'update' ? f.diff.split('\n').filter((l) => !/^(\+\+\+|---) /.test(l)) : f.diff.replace(/\n$/, '').split('\n').map((l) => (f.kind === 'delete' ? '-' : '+') + l)).map(line).join('');
+  return `<div class="choice"><b>${esc(c.title)}</b>${c.reason ? `<div>${esc(c.reason)}</div>` : ''}${c.command ? `<pre>${esc(c.command)}</pre>` : ''}${c.cwd ? `<div class="ts">in ${esc(c.cwd)}</div>` : ''}
+    ${(c.files ?? []).map((f) => `<div class="ts">${{ add: 'New file', delete: 'Delete' }[f.kind] ?? 'Edit'} ${esc(f.path)}</div><pre class="diff">${diff(f)}</pre>`).join('')}</div>`;
+}
 const STATE_LABEL = { working: 'Working', waiting: 'Needs you', idle: 'Idle', offline: 'Offline' };
 
 function ago(iso) {
@@ -255,7 +267,7 @@ async function loadConvo() {
     // A read that left before an action landed shows the world before it: keep its new messages, but
     // not its picture of the mode, prompt or state, or controls would flick back to the old value.
     const stale = t0 < (Act.lastWrite || 0);
-    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.chrome = d.chrome || null; c.ask = d.ask || null; c.aside = d.aside || null; }
+    if (!stale) { c.session = d.session; c.prompt = d.prompt || null; c.choice = d.choice || null; c.chrome = d.chrome || null; c.ask = d.ask || null; c.aside = d.aside || null; }
     c.meta = d.meta; c.repo = d.repo || null; providers = d.providers || providers;
     if (d.status) c.status = d.status; else if (d.session.state === 'offline') c.status = null;
     setOnline(true);
@@ -284,7 +296,7 @@ function adoptSession(c, id) {
   const text = $('msg')?.value ?? '';
   Drafts.set(c.id, ''); Drafts.set(id, text); drafts[id] = text;
   for (const b of document.querySelectorAll('#chat .rewind-btn')) b.remove(); // those messages belong to the old one
-  c.id = id; current = id; c.status = null; c.chrome = null; c.prompt = null; c.ask = null;
+  c.id = id; current = id; c.status = null; c.chrome = null; c.prompt = null; c.choice = null; c.ask = null;
   window.history.replaceState(null, '', '#s=' + id);
   loadHost(); setTimeout(loadConvo, 0);
 }
@@ -430,7 +442,7 @@ function navRow(el, s, pinned) {
   const extra = s.tmux && !s.tmux.toLowerCase().startsWith(s.agentKey) ? ` <span class="nav-tmux">· ${esc(s.tmux)}</span>` : '';
   const out = (s.subagents ?? []).filter((x) => x.running).length;
   const sub = s.state === 'offline' ? (s.waking ? 'Starting…' : `Offline${s.lastText ? ' · ' + esc(s.lastText.replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 90)) : ''}`)
-    : s.state === 'waiting' ? `<span class="nav-q">Needs you${s.prompt ? ': ' + esc(parsePrompt(s.prompt).question.slice(0, 80)) : ''}</span>`
+    : s.state === 'waiting' ? `<span class="nav-q">Needs you${s.prompt || s.choice ? ': ' + esc(s.choice?.command || dialog(s).question).slice(0, 80) : ''}</span>`
     : s.state === 'working' ? `⟳ ${esc(s.nowDoing || 'Working…')}`
     : esc((s.lastText || s.title || s.cwd).replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 100));
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
@@ -480,14 +492,14 @@ function tableHTML() {
   const rows = sortedSessions().map((s) => {
     let latest, actions = '';
     if (s.state === 'waiting' && s.prompt) {
-      const p = parsePrompt(s.prompt);
-      latest = `<div class="q">❓ ${esc(p.question)}</div>`;
+      const p = dialog(s);
+      latest = `<div class="q">❓ ${esc(p.question)}${s.choice ? ` <code>${esc(s.choice.command || (s.choice.files ?? []).map((f) => f.path).join(', '))}</code>` : ''}</div>`;
       const lk = Act.busy(s.id + ':answer'), ph = Act.phase(s.id + ':answer'), who = rowAnswer[s.id];
-      if (isCodex(s)) actions = codexOpts(p.opts);
-      else actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button></div>`;
+      if (!canAnswer(s)) actions = codexOpts(p.opts);
+      else actions = `<div class="row-opts${lk ? ' answering' : ''}">${p.opts.map((o) => `<button class="btn sm ${o.n === '1' ? '' : 'ghost'}${who === o.n ? ' is-' + ph : ''}" data-key="${o.n}" data-sid="${s.id}" title="${esc(o.label)}" ${lk ? 'disabled' : ''}>${esc(o.n)}. ${esc(o.label.length > 22 ? o.label.slice(0, 21) + '…' : o.label)}</button>`).join('')}${s.choice ? '' : `<button class="btn sm ghost${who === 'Escape' ? ' is-' + ph : ''}" data-key="Escape" data-sid="${s.id}" ${lk ? 'disabled' : ''}>Esc</button>`}</div>`;
     } else if (s.state === 'working') latest = `<div class="now">⟳ ${esc(s.nowDoing || 'Working…')}</div>`;
     if (running(s).length) latest += `<div class="row-missions">${running(s).map((x) => missionRow(s.id, x)).join('')}</div>`;
-    else latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
+    else if (!latest) latest = `<div class="said">${esc((s.lastText || s.nowDoing || '—').replace(/[*#`>|]+/g, '').replace(/\s+/g, ' ').slice(0, 260))}</div>`;
     return `<tr class="${s.state}">
       <td class="c-light"><span class="dot ${s.state}"></span></td>
       <td class="c-agent"><a href="#s=${s.id}">${avatar(s)}<span><b>${esc(s.agent)}${codexTag(s)}</b><span class="ts">${esc(s.tmux || '')}</span></span></a></td>
@@ -495,8 +507,8 @@ function tableHTML() {
       <td class="c-latest">${latest}${actions}</td>
       <td class="c-when">${esc(ago(s.lastAt))}</td>
       <td class="c-act">
-        ${isCodex(s) ? '<div class="ts">View only</div>' : `<form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm${Act.cls(s.id + ':send')}" type="submit" ${Act.busy(s.id + ':send') ? 'disabled' : ''}>${Act.busy(s.id + ':send') ? 'Sending…' : 'Send'}</button></form>`}
-        <div class="row-btns">${!isCodex(s) && (s.state === 'working' || Act.busy(s.id + ':stop')) ? `<button class="btn sm ghost${Act.cls(s.id + ':stop')}" data-key="Escape" data-sid="${s.id}" ${Act.busy(s.id + ':stop') ? 'disabled' : ''}>${Act.busy(s.id + ':stop') ? 'Stopping…' : 'Stop'}</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
+        ${noReach(s) ? '<div class="ts">Type in its terminal</div>' : `<form class="row-reply" data-sid="${s.id}"><input data-reply="${s.id}" placeholder="Reply to ${esc(s.agent)}…" autocomplete="off"><button class="btn sm${Act.cls(s.id + ':send')}" type="submit" ${Act.busy(s.id + ':send') ? 'disabled' : ''}>${Act.busy(s.id + ':send') ? 'Sending…' : 'Send'}</button></form>`}
+        <div class="row-btns">${!noReach(s) && (s.state === 'working' || Act.busy(s.id + ':stop')) ? `<button class="btn sm ghost${Act.cls(s.id + ':stop')}" data-key="Escape" data-sid="${s.id}" ${Act.busy(s.id + ':stop') ? 'disabled' : ''}>${Act.busy(s.id + ':stop') ? 'Stopping…' : 'Stop'}</button>` : ''}<a class="btn sm ghost" href="#s=${s.id}">Open</a></div>
       </td></tr>`;
   }).join('');
   return `<div class="table-bar"><label class="muted">Sort <select data-sort>${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === mapSort ? 'selected' : ''}>${v}</option>`).join('')}</select></label></div>
@@ -530,12 +542,12 @@ function bindMap(focusId, caret) {
     const s0 = host?.sessions.find((x) => x.id === sid);
     const stopping = k === 'Escape' && s0?.state === 'working';
     const lock = stopping ? `${sid}:stop` : `${sid}:answer`;
-    const before = JSON.stringify(s0?.prompt || null);
+    const before = dialogKey(s0), choice = stopping ? null : s0?.choice;
     rowAnswer[sid] = k;
     try {
-      await act(lock, () => api(`api/session/${sid}/key`, { key: k }), {
+      await act(lock, () => answerCall(sid, k, choice), {
         label: stopping ? 'Stopping' : `Answering ${k}`, el: b,
-        settle: () => { const s = host?.sessions.find((x) => x.id === sid); return !s || (stopping ? s.state !== 'working' : s.state !== 'waiting' || JSON.stringify(s.prompt || null) !== before); },
+        settle: () => { const s = host?.sessions.find((x) => x.id === sid); return !s || (stopping ? s.state !== 'working' : s.state !== 'waiting' || dialogKey(s) !== before); },
         settleMs: 6000,
       });
     } catch (err) { alert("Didn't reach the session: " + err.message); }
@@ -584,7 +596,7 @@ async function submit(clear) {
   if (convo.session?.state === 'offline') { flash(`${convo.session.agent} is offline. Your message is kept here; resume the chat to send it.`); nudge($('send')); return; }
   // These two have a version here that avoids a trap: Claude Code's /restart refuses while Remote Control
   // is on, and Enter in its /model menu saves the default for every new session.
-  const own = { '/restart': openRestartMenu, '/model': openModelMenu }[text.trim()];
+  const own = { '/restart': isCodex(convo.session) ? undefined : openRestartMenu, '/model': openModelMenu }[text.trim()];
   if (own) { ta.value = ''; Drafts.set(convo.id, ''); autosize(); return own($('statusbar').querySelector('[data-act=model]') || $('send')); }
   const how = sendMode();
   if (how === 'side') return askSide(typed, clear);
@@ -618,12 +630,12 @@ async function key(k, el) {
   if (!convo) return;
   const c = convo;
   const answering = c.session?.state === 'waiting' && /^(\d|Escape|Enter)$/.test(k);
-  const before = JSON.stringify(c.prompt || null);
+  const before = dialogKey(c), choice = answering && k !== 'Escape' ? c.choice : null;
   if (answering) { c.answering = k; renderPrompt(); }
   try {
-    const r = await act(answering ? `${c.id}:answer` : `${c.id}:key:${k}`, () => api(`api/session/${c.id}/key`, { key: k }), {
+    const r = await act(answering ? `${c.id}:answer` : `${c.id}:key:${k}`, () => answerCall(c.id, k, choice), {
       label: answering ? `Answering ${k === 'Escape' ? 'Esc' : k}` : `Key ${k}`, el,
-      settle: answering ? () => convo !== c || c.session?.state !== 'waiting' || JSON.stringify(c.prompt || null) !== before : null,
+      settle: answering ? () => convo !== c || c.session?.state !== 'waiting' || dialogKey(c) !== before : null,
       settleMs: 6000,
       onTimeout: () => flash("Sent, but the question hasn't changed yet. Open the Terminal to check.", false),
     });
@@ -699,16 +711,17 @@ function renderPrompt() {
     return;
   }
   if (el.dataset.pid) unmountForm(el);
-  if (!lines || convo.session?.state !== 'waiting') { setHTML(el, ''); return; }
-  const opts = [];
-  for (const l of lines) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
-  const body = lines.filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
+  const ch = convo.choice;
+  if (!(lines || ch) || convo.session?.state !== 'waiting') { setHTML(el, ''); return; }
+  const opts = ch ? ch.options.slice() : [];
+  if (!ch) for (const l of lines) { const m = l.match(/^\s*(?:[❯>]\s*)?(\d)\.\s+(.+?)\s*$/); if (m) opts.push({ n: m[1], label: m[2] }); }
+  const body = ch ? '' : lines.filter((l) => !/^\s*(?:[❯>]\s*)?\d\.\s+/.test(l) && !/^\s{4,}\S/.test(l) && !/(Enter to (select|confirm)|Esc to cancel)/.test(l))
     .join('\n').replace(/[─━═▔╭╮╰╯│┃]+/g, '').replace(/\n{3,}/g, '\n\n').trim();
   const ans = convo.answering, phase = Act.phase(convo.id + ':answer');
   const b = (k, label, primary) => `<button class="btn ${primary ? '' : 'ghost'}${ans === k ? ' is-' + (phase || 'traversing') : ''}" data-k="${k}" ${ans ? 'disabled' : ''}>${label}</button>`;
   const peer = /wants to (message|send)|message from|from another session/i.test(body);
-  const html = `<div class="prompt-card${ans ? ' answering' : ''}${peer ? ' urgent' : ''}"><div class="prompt-head">${esc(convo.session.agent)} ${peer ? 'is holding a message from another session (it expires after 5 minutes)' : 'is asking'}${ans ? `<span class="prompt-state">${phase === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div><pre>${esc(body)}</pre>
-    <div class="prompt-opts">${viewOnly() ? codexOpts(opts) : opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('') + b('Escape', 'Esc')}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
+  const html = `<div class="prompt-card${ans ? ' answering' : ''}${peer ? ' urgent' : ''}"><div class="prompt-head">${esc(convo.session.agent)} ${peer ? 'is holding a message from another session (it expires after 5 minutes)' : 'is asking'}${ans ? `<span class="prompt-state">${phase === 'settling' ? `Sent · waiting for ${isCodex(convo.session) ? 'Codex' : 'Claude Code'}…` : 'Sending…'}</span>` : ''}</div>${ch ? choiceHTML(ch) : `<pre>${esc(body)}</pre>`}
+    <div class="prompt-opts">${!canAnswer({ engine: convo.session.engine, choice: ch }) ? codexOpts(opts) : opts.map((o) => b(o.n, `${esc(o.n)}. ${esc(o.label)}`, o.n === '1')).join('') + (ch ? '' : b('Escape', 'Esc'))}<button class="btn ghost" data-k="term">⌨ Terminal</button></div></div>`;
   if (setHTML(el, html)) for (const x of el.querySelectorAll('button[data-k]')) x.onclick = () => (x.dataset.k === 'term' ? openTerm(false) : key(x.dataset.k, x));
 }
 
@@ -787,7 +800,7 @@ function eventNode(e) {
     const rw = document.createElement('button');
     rw.className = 'rewind-btn'; rw.title = 'Rewind to before this message'; rw.textContent = '↶';
     rw.onclick = (ev) => { ev.stopPropagation(); rewindTo(e, rw); };
-    if (!viewOnly() && (!e.sid || e.sid === convo?.id)) d.appendChild(rw); // Claude Code can only rewind the conversation it has open
+    if (!isCodex(convo?.session) && (!e.sid || e.sid === convo?.id)) d.appendChild(rw); // Claude Code can only rewind the conversation it has open
     if (files.length) d.insertAdjacentHTML('beforeend', `<div class="msg-files">${files.map((f) => /\.(png|jpe?g|gif|webp)$/i.test(f)
       ? `<a href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener"><img src="${BASE}api/upload?path=${encodeURIComponent(f)}" alt="" loading="lazy"></a>`
       : `<a class="att" href="${BASE}api/upload?path=${encodeURIComponent(f)}" target="_blank" rel="noopener">📄 <span class="att-n">${esc(f.split('/').pop())}</span></a>`).join('')}</div>`);

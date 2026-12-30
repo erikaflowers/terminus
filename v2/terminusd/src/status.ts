@@ -15,6 +15,7 @@ export interface Status {
   limits?: { five?: { pct: number; resetsAt: number }; seven?: { pct: number; resetsAt: number } };
   cost?: { usd: number; ms: number; added: number; removed: number };
   cache?: { warm: boolean; expiresAt?: number; hit?: number };
+  next?: { model: string; effort?: string }; // Codex: picked, and used from her next message
   outputStyle?: string; version?: string; name?: string;
 }
 

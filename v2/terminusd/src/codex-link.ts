@@ -1,8 +1,8 @@
 // The line to Codex's own background service on this machine (`codex app-server`, which every Codex terminal
 // shares): JSON messages in WebSocket frames over a private Unix socket. Checked against Codex 0.180.0.
 //
-// Only ever asks the questions in ASKS below, all of them reads. It never joins a chat, so Codex never
-// sends us an approval to answer, and it never starts the service: no socket simply means no live answers.
+// Sends only what's in ASKS below, plus answers to approvals Codex has put to us (codex.ts decides when).
+// It never starts the service: no socket simply means no live answers, and nothing can be sent.
 
 import { createConnection, type Socket } from 'node:net';
 import { randomBytes } from 'node:crypto';
@@ -10,7 +10,9 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const SOCK = process.env.TERMINUS_CODEX_SOCK ?? join(homedir(), '.codex', 'app-server-control', 'app-server-control.sock');
-const ASKS = new Set(['initialize', 'thread/list', 'account/rateLimits/read', 'model/list']);
+const ASKS = new Set(['initialize', 'thread/list', 'account/rateLimits/read', 'model/list',
+  'turn/start', 'turn/interrupt', 'thread/compact/start',   // what she says, Stop, /compact
+  'thread/resume', 'thread/unsubscribe']);                  // listen to a chat while it has an approval open, then leave
 const TIMEOUT = 10_000;
 
 export class CodexLink {
@@ -24,6 +26,8 @@ export class CodexLink {
   ready = false;              // Codex has said hello
   private onNote: (method: string, params: any) => void;
   private onReady: () => void;
+  onAsk: (id: number | string, method: string, params: any) => void = () => {}; // Codex wants a decision
+  onDrop: () => void = () => {};
 
   constructor(onNote: (method: string, params: any) => void, onReady: () => void) { this.onNote = onNote; this.onReady = onReady; }
 
@@ -43,6 +47,7 @@ export class CodexLink {
     this.open = this.ready = false; this.buf = Buffer.alloc(0); this.parts = [];
     for (const w of this.waits.values()) { clearTimeout(w.timer); w.no(new Error(`Codex's service: ${why}`)); }
     this.waits.clear();
+    this.onDrop();
   }
 
   ask(method: string, params: object = {}): Promise<any> {
@@ -54,6 +59,9 @@ export class CodexLink {
       this.send({ id, method, params });
     });
   }
+
+  /** Answer something Codex asked (onAsk). */
+  reply(id: number | string, result: object) { if (!this.ready) throw new Error("Codex's service isn't connected"); this.send({ id, result }); }
 
   private send(o: object) { this.frame(1, Buffer.from(JSON.stringify(o))); }
   private frame(op: number, data: Buffer) {
@@ -95,7 +103,7 @@ export class CodexLink {
     }
   }
   private message(m: any) {
-    if (m.method) { if (m.id === undefined) this.onNote(m.method, m.params ?? {}); return; } // a request for a decision would have an id: not ours to answer
+    if (m.method) { if (m.id === undefined) this.onNote(m.method, m.params ?? {}); else this.onAsk(m.id, m.method, m.params ?? {}); return; }
     const w = this.waits.get(m.id); if (!w) return;
     this.waits.delete(m.id); clearTimeout(w.timer);
     if (m.error) w.no(new Error(String(m.error.message ?? 'refused'))); else w.ok(m.result);

@@ -964,10 +964,13 @@ html[data-skin] .shellpane :is(.btn.sm, .icon-btn.sm):hover { background: var(--
 }
 .sh-screen .xterm-viewport, .sh-screen .xterm-scrollable-element { background-color: var(--term-bg) !important; } /* the strip under the last row */
 
-/* ── Codex sessions: marked, and view only so far ──────────────────────── */
+/* ── Codex sessions: marked ──────────────────────── */
 .eng { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid; border-radius: calc(5px * var(--round)); font-family: var(--font-mono); font-size: 10px; font-weight: 500; line-height: 15px; letter-spacing: 0; text-transform: none; opacity: .7; vertical-align: 1px; } /* in the color of the words around it: the sidebar is dark in some skins, red when selected */
 .view-only-note { display: none; padding: 11px 14px; border: 1px solid var(--border); border-radius: calc(14px * var(--round)) calc(14px * var(--round)) 0 0; background: var(--bg-card); font-size: 14px; color: var(--text-secondary); overflow-wrap: anywhere; }
 .composer-box.view-only .view-only-note { display: block; }
 .composer-box.view-only :is(.composer, .attach) { display: none; }
 .composer-wrap:has(.composer-box.view-only) .composer-hint { display: none; }
 .view-opts { flex: 1 1 100%; font-size: 13.5px; line-height: 1.5; }
+.choice { font-size: 14px; line-height: 1.5; margin-bottom: 10px; }
+.choice pre { margin: 6px 0; padding: 8px 10px; max-height: 260px; overflow: auto; background: var(--bg-card); border: 1px solid var(--border); border-radius: calc(6px * var(--round)); font-family: var(--font-mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.choice .diff .ctx { display: block; color: var(--text-secondary); }

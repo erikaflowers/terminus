@@ -115,7 +115,7 @@ function renderQueue() {
     let el = keep.get(k);
     if (!el) {
       el = document.createElement('article'); el.dataset.key = k;
-      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'prompt' ? '<div class="fx-form"></div>' : ''}${(x.kind === 'ask' || x.kind === 'done') && !isCodex(x) ? replyForm(x) : ''}`;
+      el.innerHTML = `<div class="fx-body"></div>${x.kind === 'prompt' ? '<div class="fx-form"></div>' : ''}${(x.kind === 'ask' || x.kind === 'done') && !noReach(x) ? replyForm(x) : ''}`;
       bindReply(el, x);
     }
     keep.delete(k);
@@ -145,7 +145,7 @@ function itemHTML(x) {
     const conflicts = x.mergeable === 'CONFLICTING';
     const armed = fxArmed['merge:' + x.url] > Date.now();
     const lock = o ? o.id + ':send' : null;
-    const go = o && !isCodex(o) && o.state === 'idle'
+    const go = o && !noReach(o) && o.state === 'idle'
       ? `<button class="btn sm${armed ? ' armed' : ''}${lock ? Act.cls(lock) : ''}" data-a="merge" ${Act.busy(lock) ? 'disabled' : ''}>${Act.busy(lock) ? 'Telling ' + esc(o.agent) + '…' : armed ? `Confirm: tell ${esc(o.agent)}` : conflicts ? 'Go: fix conflicts, merge' : 'Go: merge it'}</button>` : '';
     return `<div class="fx-head"><span class="fx-kind">PR</span><b>${esc(x.repo)} #${x.number}</b><span class="fx-who">${o ? `${avatar(o)} ${esc(o.agent)}` : '<span class="muted">no live session</span>'}</span><span class="fx-wait" title="opened ${esc(new Date(x.createdAt).toLocaleString())}">open ${waited(x.createdAt)}</span></div>
       <div class="fx-title">${esc(x.title)}</div><div class="fx-chips">${chips}</div>
@@ -159,13 +159,14 @@ function itemHTML(x) {
     let r = -1; lines.forEach((l, i) => { if (/^\s*[─━]{20,}/.test(l)) r = i; });
     let p = parsePrompt(r >= 0 ? lines.slice(r + 1) : lines);
     if (!p.opts.length && r >= 0) p = parsePrompt(lines);
+    if (x.choice) p = dialog(x);
     const lk = Act.busy(x.id + ':answer'), ph = Act.phase(x.id + ':answer'), who = rowAnswer[x.id];
     const b = (k, label, primary) => `<button class="btn sm ${primary ? '' : 'ghost'}${who === k ? ' is-' + (ph || 'traversing') : ''}" data-a="key" data-k="${k}" ${lk ? 'disabled' : ''} title="${esc(label)}">${esc(label.length > 46 ? label.slice(0, 45) + '…' : label)}</button>`;
-    return head('blocked, needs a yes') + `<pre class="fx-prompt">${esc(p.body || p.question)}</pre>
-      <div class="fx-acts${lk ? ' answering' : ''}">${isCodex(x) ? codexOpts(p.opts) : p.opts.map((o) => b(o.n, `${o.n}. ${o.label}`, o.n === '1')).join('') + b('Escape', 'Esc')}<a class="btn sm ghost" href="#s=${x.id}">Open</a>${lk ? `<span class="fx-state">${ph === 'settling' ? 'Sent · waiting for Claude Code…' : 'Sending…'}</span>` : ''}</div>`;
+    return head('blocked, needs a yes') + (x.choice ? choiceHTML(x.choice) : `<pre class="fx-prompt">${esc(p.body || p.question)}</pre>`) + `
+      <div class="fx-acts${lk ? ' answering' : ''}">${!canAnswer(x) ? codexOpts(p.opts) : p.opts.map((o) => b(o.n, `${o.n}. ${o.label}`, o.n === '1')).join('') + (x.choice ? '' : b('Escape', 'Esc'))}<a class="btn sm ghost" href="#s=${x.id}">Open</a>${lk ? `<span class="fx-state">${ph === 'settling' ? `Sent · waiting for ${isCodex(x) ? 'Codex' : 'Claude Code'}…` : 'Sending…'}</span>` : ''}</div>`;
   }
   const open = fxOpen.has(itemKey(x));
-  const quick = x.kind === 'ask' && !isCodex(x) ? ['Go', 'No-go'].map((q) => `<button class="btn sm ghost" data-a="quick" data-q="${q}." ${Act.busy(x.id + ':send') ? 'disabled' : ''}>${q}</button>`).join('') : '';
+  const quick = x.kind === 'ask' && !noReach(x) ? ['Go', 'No-go'].map((q) => `<button class="btn sm ghost" data-a="quick" data-q="${q}." ${Act.busy(x.id + ':send') ? 'disabled' : ''}>${q}</button>`).join('') : '';
   return head(x.kind === 'ask' ? 'asked you' : 'finished') +
     (x.lastUser ? `<div class="fx-you" title="${esc(x.lastUser)}"><span>You:</span> ${esc(x.lastUser.replace(/\s+/g, ' ').slice(0, 160))}</div>` : '') +
     `<div class="fx-said msg-assistant${open ? ' open' : ''}">${md(x.lastTail || x.lastText || '')}</div>
@@ -219,13 +220,13 @@ function bindItem(el) {
       return;
     }
     if (a === 'key') {
-      const k = b.dataset.k, before = parsePrompt(x.prompt || []).question;
+      const k = b.dataset.k, ask = (y) => (y.choice ? y.choice.id : parsePrompt(y.prompt || []).question), before = ask(x), choice = x.choice;
       rowAnswer[x.id] = k;
       try {
-        await act(`${x.id}:answer`, () => api(`api/session/${x.id}/key`, { key: k }), {
+        await act(`${x.id}:answer`, () => answerCall(x.id, k, choice), {
           label: `Answering ${x.agent}`, el: b, settleMs: 6000,
           // Settled once the question is gone or a different one is up (a redraw of the same one doesn't count).
-          settle: () => { const y = fx?.decisions.find((d) => d.id === x.id && d.kind === 'prompt'); return !y || parsePrompt(y.prompt || []).question !== before; },
+          settle: () => { const y = fx?.decisions.find((d) => d.id === x.id && d.kind === 'prompt'); return !y || ask(y) !== before; },
           onTimeout: () => flashFx(el, "Sent, but the question hasn't changed yet. Open the session to check."),
         });
       } catch (err) { flashFx(el, `Didn't reach ${x.agent}: ${err.message}`); }
