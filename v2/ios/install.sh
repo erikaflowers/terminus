@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build Terminus for iPhone/iPad, put it on <address>/app for installing from the phone itself (over Tailscale,
 # from anywhere), and straight onto the phone if it's paired and on this Wi-Fi.
-#   ./install.sh [device name or id]
+#   ./install.sh [device name or id, or "page" to only put it on <address>/app]
 # If signing fails with "No Accounts": open Terminus2.xcodeproj in Xcode for a minute. Xcode has the Apple account
 # and gets the signing profile; a build started over SSH or tmux can use the profile but can't fetch one.
 set -euo pipefail
@@ -28,4 +28,4 @@ import json, sys
 found = [d for d in json.load(open(sys.argv[1]))["result"]["devices"] if d["hardwareProperties"].get("reality") == "physical" and d["hardwareProperties"].get("platform") in ("iOS", "iPadOS") and d["connectionProperties"].get("pairingState") == "paired" and d["connectionProperties"].get("tunnelState") != "unavailable"]
 print(found[0]["identifier"] if len(found) == 1 else "")' "$STAGE/list")"
 fi
-if [ -n "$DEVICE" ]; then xcrun devicectl device install app --device "$DEVICE" "$APP"; else echo "No paired phone on this network, so it wasn't put on one directly."; fi
+if [ "$DEVICE" = page ]; then :; elif [ -n "$DEVICE" ]; then xcrun devicectl device install app --device "$DEVICE" "$APP"; else echo "No paired phone on this network, so it wasn't put on one directly."; fi
