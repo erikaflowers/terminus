@@ -9,6 +9,9 @@
 	</dict></array>
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<key>APSEnvironment</key><string>development</string>
+	<key>UIBackgroundModes</key>
+	<array><string>remote-notification</string></array>
 	<key>UIApplicationShortcutItems</key>
 	<array>
 		<dict>

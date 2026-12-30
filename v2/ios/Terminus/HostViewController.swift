@@ -25,13 +25,14 @@ enum Place: Equatable {
 }
 
 final class HostViewController: UIViewController {
-    static let mini = "https://julians-mac-mini.taila3dc77.ts.net:7840/terminus"
     /// The host's address, with a trailing slash. Settings app → Terminus changes it.
     static var base: URL {
         let typed = (UserDefaults.standard.string(forKey: "host") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let url = URL(string: typed).flatMap { ["https", "http"].contains($0.scheme) && $0.host() != nil ? $0 : nil } ?? URL(string: mini)!
+        let url = URL(string: typed).flatMap { ["https", "http"].contains($0.scheme) && $0.host() != nil ? $0 : nil } ?? URL(string: Alert.mini)!
         return url.absoluteString.hasSuffix("/") ? url : url.appending(path: "", directoryHint: .isDirectory)
     }
+
+    private static let build = Int(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "") ?? 0
 
     private var base = HostViewController.base
     private lazy var web = makeWeb()
@@ -40,6 +41,7 @@ final class HostViewController: UIViewController {
     private var retry: Task<Void, Never>?
     private var ready = false                 // the page has loaded and web/ios.js answers
     private var pending: Place?               // asked for before the page was ready
+    private var asked = false                 // for alerts, once per start
     private var leftAt: Date?
     private var urlWatch: NSKeyValueObservation?
     private var overlay = false               // something in the page lies over the chat
@@ -75,7 +77,7 @@ final class HostViewController: UIViewController {
         config.allowsInlineMediaPlayback = true
         config.applicationNameForUserAgent = "TerminusApp"
         // Tells the page where it is. What it does with that is in web/ios.js, served by the host.
-        config.userContentController.addUserScript(WKUserScript(source: "window.terminusApp = { app: true, platform: 'ios' };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        config.userContentController.addUserScript(WKUserScript(source: "window.terminusApp = { app: true, platform: 'ios', build: \(Self.build) };", injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController.add(Relay(self), name: "terminus")
         let w = PageView(frame: .zero, configuration: config)
         w.navigationDelegate = self
@@ -131,6 +133,7 @@ final class HostViewController: UIViewController {
 
     private func arrived() {
         ready = true
+        if !asked { asked = true; Task { await Push.start() } }
         if let v = offlineView { v.willMove(toParent: nil); v.view.removeFromSuperview(); v.removeFromParent(); offlineView = nil }
         if let p = pending { pending = nil; go(p) }
     }
@@ -249,6 +252,9 @@ final class HostViewController: UIViewController {
             if url.host() == base.host() { return sheet() }
             UIApplication.shared.open(url, options: [.universalLinksOnly: true]) { if !$0 { sheet() } }
         case "mailto", "tel": UIApplication.shared.open(url)
+        case "itms-services":   // "Update the app" in the page: only a build this host serves
+            let from = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "url" }?.value.flatMap(URL.init(string:))
+            if let from, isTerminus(from) { UIApplication.shared.open(url) }
         default: break   // an agent's text can hold any link; other apps' schemes are not opened
         }
     }

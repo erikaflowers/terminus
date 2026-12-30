@@ -32,7 +32,8 @@ function renderAgents() {
   setHTML(list, (part('Needs you', needs, 'hot') + part('Working', working) + part('Idle', idle) || '<p class="empty">No agents are running.</p>')
     + (away.length ? `<details${open ? ' open' : ''}><summary>Offline · ${away.length}</summary>${away.map(row).join('')}</details>` : ''));
   const n = fx ? queue().items.length : 0;
-  setHTML(root.querySelector('.mob-more'), `<a href="#factory">Factory${n ? ` <span class="mob-c">${n} waiting on you</span>` : ''}</a><a href="#projects">Projects</a><a href="#map">Host map</a><button data-m="term">A shell on the Mini</button><button data-m="off">Shut down agents…</button>`);
+  setHTML(root.querySelector('.mob-more'), `<a href="#factory">Factory${n ? ` <span class="mob-c">${n} waiting on you</span>` : ''}</a><a href="#projects">Projects</a><a href="#map">Host map</a><button data-m="look" data-pop>Look and phone alerts</button><button data-m="term">A shell on the Mini</button><button data-m="off">Shut down agents…</button>`);
+  root.querySelector('[data-m=look]').onclick = (e) => { if (popoverFor === 'skins') closePopover(); else openSkins(e.currentTarget); };
   root.querySelector('[data-m=term]').onclick = () => toggleShell();
   root.querySelector('[data-m=off]').onclick = () => openShutdown();
 }

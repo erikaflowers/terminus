@@ -17,11 +17,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         return config
     }
 
+    // Alerts through Apple (Push.swift).
+    func application(_ app: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) { Push.registered(token) }
+    func application(_ app: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any], fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        Task { await Push.settled(info["closed"] as? String); done(.noData) }
+    }
+
     // Banners show while the app is open: they're about chats other than the one on screen.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound] }
 
     @MainActor
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive r: UNNotificationResponse) async {
+        if r.actionIdentifier == "reply" || r.actionIdentifier.hasPrefix("opt:") { return await Push.answered(r) }
         if let sid = r.notification.request.content.userInfo["sid"] as? String { SceneDelegate.active?.host.go(.session(sid)) }
     }
 
@@ -52,7 +59,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window = w
         if let url = options.urlContexts.first?.url { open(url) }
         if let item = options.shortcutItem { open(item) }
-        if let sid = options.notificationResponse?.notification.request.content.userInfo["sid"] as? String { host.go(.session(sid)) }
+        if options.notificationResponse?.actionIdentifier == UNNotificationDefaultActionIdentifier, let sid = options.notificationResponse?.notification.request.content.userInfo["sid"] as? String { host.go(.session(sid)) }
     }
     func sceneDidBecomeActive(_ scene: UIScene) { Self.active = self }
     func sceneWillEnterForeground(_ scene: UIScene) { host.foreground() }

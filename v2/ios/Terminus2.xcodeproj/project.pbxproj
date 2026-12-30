@@ -8,12 +8,18 @@
 		A20000000000000000000010 /* Config.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config.xcconfig; sourceTree = "<group>"; };
 		A20000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A20000000000000000000002 /* Terminus */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Terminus; sourceTree = "<group>"; };
+		A20000000000000000000020 /* Shared */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Shared; sourceTree = "<group>"; };
+		A20000000000000000000021 /* Alerts */ = {isa = PBXFileSystemSynchronizedRootGroup; path = Alerts; sourceTree = "<group>"; };
+		A20000000000000000000022 /* Alerts.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Alerts.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A20000000000000000000023 /* Alerts.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Alerts.plist; sourceTree = "<group>"; };
+		A20000000000000000000024 /* Terminus.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Terminus.entitlements; sourceTree = "<group>"; };
+		A20000000000000000000025 /* Alerts.appex in Embed */ = {isa = PBXBuildFile; fileRef = A20000000000000000000022 /* Alerts.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
 		A20000000000000000000003 = {
 			isa = PBXGroup;
-			children = (A20000000000000000000002 /* Terminus */, A20000000000000000000011 /* Info.plist */, A20000000000000000000010 /* Config.xcconfig */, A20000000000000000000004 /* Products */,);
+			children = (A20000000000000000000002 /* Terminus */, A20000000000000000000020 /* Shared */, A20000000000000000000021 /* Alerts */, A20000000000000000000024 /* Terminus.entitlements */, A20000000000000000000023 /* Alerts.plist */, A20000000000000000000011 /* Info.plist */, A20000000000000000000010 /* Config.xcconfig */, A20000000000000000000004 /* Products */,);
 			sourceTree = "<group>";
 		};
-		A20000000000000000000004 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000001 /* Terminus.app */,); name = Products; sourceTree = "<group>"; };
+		A20000000000000000000004 /* Products */ = {isa = PBXGroup; children = (A20000000000000000000001 /* Terminus.app */, A20000000000000000000022 /* Alerts.appex */,); name = Products; sourceTree = "<group>"; };
 		A20000000000000000000005 = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -35,15 +41,34 @@
 		A20000000000000000000008 /* Terminus */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = A2000000000000000000000A;
-			buildPhases = (A20000000000000000000005, A20000000000000000000006, A20000000000000000000007,);
+			buildPhases = (A20000000000000000000005, A20000000000000000000006, A20000000000000000000007, A20000000000000000000026,);
 			buildRules = ();
-			dependencies = ();
-			fileSystemSynchronizedGroups = (A20000000000000000000002 /* Terminus */,);
+			dependencies = (A20000000000000000000027,);
+			fileSystemSynchronizedGroups = (A20000000000000000000002 /* Terminus */, A20000000000000000000020 /* Shared */,);
 			name = Terminus;
 			packageProductDependencies = ();
 			productName = Terminus;
 			productReference = A20000000000000000000001 /* Terminus.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A20000000000000000000026 = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (A20000000000000000000025 /* Alerts.appex in Embed */,); name = "Embed Foundation Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+		A20000000000000000000027 = {isa = PBXTargetDependency; target = A20000000000000000000028 /* Alerts */; targetProxy = A2000000000000000000002C; };
+		A2000000000000000000002C = {isa = PBXContainerItemProxy; containerPortal = A20000000000000000000009; proxyType = 1; remoteGlobalIDString = A20000000000000000000028; remoteInfo = Alerts; };
+		A20000000000000000000029 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A2000000000000000000002A = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A2000000000000000000002B = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A20000000000000000000028 /* Alerts */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A2000000000000000000002D;
+			buildPhases = (A20000000000000000000029, A2000000000000000000002A, A2000000000000000000002B,);
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (A20000000000000000000021 /* Alerts */, A20000000000000000000020 /* Shared */,);
+			name = Alerts;
+			packageProductDependencies = ();
+			productName = Alerts;
+			productReference = A20000000000000000000022 /* Alerts.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 		A20000000000000000000009 = {
 			isa = PBXProject;
@@ -58,7 +83,7 @@
 			productRefGroup = A20000000000000000000004 /* Products */;
 			projectDirPath = "";
 			projectRoot = "";
-			targets = (A20000000000000000000008 /* Terminus */,);
+			targets = (A20000000000000000000008 /* Terminus */, A20000000000000000000028 /* Alerts */,);
 		};
 		A2000000000000000000000A = {
 			isa = XCConfigurationList;
@@ -77,7 +102,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CODE_SIGN_ENTITLEMENTS = Terminus.entitlements;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Terminus;
@@ -105,7 +131,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CODE_SIGN_ENTITLEMENTS = Terminus.entitlements;
+				CURRENT_PROJECT_VERSION = 2;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Terminus;
@@ -121,6 +148,54 @@
 				MARKETING_VERSION = 2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.matilda.terminus2;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+		A2000000000000000000002D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A2000000000000000000002E, A2000000000000000000002F,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A2000000000000000000002E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Alerts.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Terminus;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.matilda.terminus2.alerts;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A2000000000000000000002F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Alerts.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = Terminus;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",);
+				MARKETING_VERSION = 2.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.matilda.terminus2.alerts;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SUPPORTS_MACCATALYST = NO;
 				SWIFT_VERSION = 5.0;

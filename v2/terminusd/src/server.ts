@@ -146,6 +146,8 @@ import { readFile, saveFile } from './files.ts';
 import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 import { getHopper, hopperOp, hopperText, hopperCounts } from './hopper.ts';
 import { isShell, shellGet, shellPost } from './shell.ts';
+import * as alerts from './alerts.ts';
+import * as phoneapp from './phoneapp.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
 const BIND = '127.0.0.1';
@@ -248,7 +250,7 @@ function scan() {
     for (const s of sessions) {
       const t = transcriptFor(s);
       // An agent pinged her on purpose (PushNotification): pass it to the apps for a notification.
-      while (t?.pings.length) { const p = t.pings.shift()!; broadcast('ping', { sid: s.id, agent: s.agent, text: p.text }); }
+      while (t?.pings.length) { const p = t.pings.shift()!; broadcast('ping', { sid: s.id, agent: s.agent, text: p.text }); pinged.set(s.id, { at: Date.parse(p.t) || Date.now(), text: p.text }); }
     }
     follow(sessions, (s) => transcripts.get(s.id), (s) => {
       const m = transcripts.get(s.id)?.meta;
@@ -256,6 +258,7 @@ function scan() {
       return { engine: s.engine, title: s.engine ? codex.codexTitle(s.id) : m?.title, lastText: m?.lastText, lastAt: m?.lastAt, model: m?.model, branch: m?.branch, prs: m?.prs ?? [], repo: base(repoChoice(s).dir), effort: st?.effort, modelId: st?.modelId };
     });
     checkWaking(RESTART_MS);
+    alerts.look(sessions.flatMap((s) => openAsk(s) ?? []));
     for (const id of transcripts.keys()) if (!sessions.some((s) => s.id === id)) transcripts.delete(id);
     forget(new Set(sessions.map((s) => s.id)));
     scannedAt = new Date().toISOString();
@@ -266,6 +269,45 @@ function scan() {
     console.error('scan failed', e);
   }
 }
+
+// ── Alerts on her phone (alerts.ts) ──────────────────────────────────────────────
+const pinged = new Map<string, { at: number; text: string }>();
+/** What this chat needs from her right now, if anything. */
+function openAsk(s: ClaudeSession): alerts.Ask | null {
+  if (s.restarting) return null;
+  const t = transcripts.get(s.id), m = t?.meta, at = Date.parse(m?.lastAt ?? '') || Date.now();
+  if (s.waiting) {
+    if (!s.paneId) return null;
+    try {
+      if (s.engine) { const c = codex.codexChoice(s.id); return c ? alerts.fromCodex(s, at, c) : null; }
+      const p = m?.pending;
+      if (p?.name === 'AskUserQuestion') return alerts.fromQuestions(s, at, p);
+      if (p?.name === 'ExitPlanMode') return alerts.fromPlan(s, at, p, promptOf(s));
+      return alerts.fromScreen(s, at, promptOf(s));
+    } catch { return null; } // the pane is gone
+  }
+  if (state(s) !== 'idle' || (!s.paneId && !s.engine)) return null;
+  const ping = pinged.get(s.id);
+  if (ping && Date.now() - ping.at < 15 * 60_000 && !(Date.parse(m?.lastUserAt ?? '') > ping.at)) return alerts.fromPing(s, ping.at, ping.text);
+  if (m?.lastKind !== 'assistant' || !asksSomething(m.lastTail)) return null;
+  const said: any = archive.latest(chatKeyOf(s), 40).findLast((e: any) => e.kind === 'assistant');
+  return said ? alerts.fromWords(s, Date.parse(said.t) || at, said.text) : null;
+}
+Object.assign(alerts.host, {
+  log: (x: string) => console.log(`${new Date().toISOString()} ${x}`),
+  ask: (sid: string) => { const s = sessions.find((x) => x.id === sid); if (s) transcriptFor(s); return s ? openAsk(s) : null; },
+  // In through the same door as a tap in Terminus, with all of its checks.
+  answer: async (a: alerts.Ask, w: { option?: string; text?: string }) => {
+    const s = sessions.find((x) => x.id === a.sid)!, n = Number(w.option);
+    const [what, body]: [string, object] =
+      a.kind === 'question' ? ['answer', { id: a.key, answers: [w.text ? { picks: [], other: w.text } : { picks: [n] }] }]
+      : a.kind === 'plan' ? ['answer', w.text ? { id: a.key, option: alerts.planTextOption(promptOf(s)), text: w.text } : { id: a.key, option: n }]
+      : a.kind === 'prompt' ? (s.engine ? ['answer', { id: choiceOf(s)?.id, option: n }] : ['key', { key: String(n) }])
+      : ['send', { text: w.text ?? a.options.find((o) => o.n === w.option)!.label }];
+    const r = await fetch(`http://${BIND}:${PORT}/api/session/${a.sid}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: JSON.stringify(body) });
+    if (!r.ok) throw Object.assign(new Error(((await r.json().catch(() => ({}))) as any).error ?? 'It did not go through.'), { code: 'failed' });
+  },
+});
 
 /** A session's transcript, read up to now and copied into its chat's archive. */
 function synced(s: ClaudeSession): Transcript | undefined {
@@ -441,6 +483,10 @@ function handle(req: IncomingMessage, res: ServerResponse) {
   }
   if (path === '/api/events') return subscribe(req, res);
   if (path === '/api/shell' || path.startsWith('/api/shell/')) return shellGet(req, res, path, url.searchParams, who.who, (o, c) => json(res, o, c));
+  if (path === '/api/alerts') return json(res, { ...alerts.status(), app: phoneapp.build() });
+  const al = path.match(/^\/api\/alerts\/([0-9a-f]{12})$/);
+  if (al) { const a = alerts.get(al[1]); return json(res, a ?? { error: 'no such alert' }, a ? 200 : 404); }
+  if ((path === '/app' || path.startsWith('/app/')) && phoneapp.serve(path, res)) return;
   if (path === '/api/prefs') return json(res, getPrefs());
   if (path === '/api/focus') {
     const sid = url.searchParams.get('sid'), pane = url.searchParams.get('pane');
@@ -650,9 +696,15 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     return json(res, { error: 'missing X-Terminus header' }, 403);
   }
   const log = (what: string) => console.log(`${new Date().toISOString()} ${who} ${what}`);
+  if (path === '/api/here') { alerts.here(); return json(res, { ok: true }); }
   try {
+    if (path === '/api/alerts') { const r = alerts.turn(!!body.on); log(`alerts ${r.on ? 'on' : 'off'}`); return json(res, { ok: true, ...r }); }
+    if (path === '/api/alerts/device') return json(res, { ok: true, ...alerts.register(body, who) });
+    const al = path.match(/^\/api\/alerts\/([0-9a-f]{12})\/answer$/);
+    if (al) return json(res, { ok: true, said: await alerts.answer(al[1], { option: body.option === undefined ? undefined : String(body.option), text: typeof body.text === 'string' ? body.text.slice(0, 4000) : undefined }, who === 'local' ? 'Telegram' : who) });
     const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|btw|key|keys|mode|model|models|effort|answer|rewind|end|restart)$/);
     if (m) {
+      if (who !== 'local') alerts.here();
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (s.engine) {

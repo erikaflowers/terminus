@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Terminus: v1's cube in Orbital Brutalism. The lid and the near edge are the T. -->
+  <rect width="1024" height="1024" fill="#000"/>
+  <!-- square stars -->
+  <rect x="118" y="150" width="16" height="16" fill="#fff"/><rect x="262" y="84" width="9" height="9" fill="#fff"/><rect x="836" y="116" width="16" height="16" fill="#FF23FC"/><rect x="936" y="262" width="9" height="9" fill="#fff"/><rect x="690" y="66" width="9" height="9" fill="#fff"/><rect x="72" y="410" width="9" height="9" fill="#fff"/><rect x="948" y="560" width="16" height="16" fill="#fff"/><rect x="66" y="690" width="16" height="16" fill="#00FF80"/><rect x="150" y="884" width="9" height="9" fill="#fff"/><rect x="318" y="946" width="16" height="16" fill="#fff"/><rect x="908" y="806" width="9" height="9" fill="#fff"/><rect x="624" y="962" width="9" height="9" fill="#fff"/><rect x="868" y="926" width="16" height="16" fill="#fff"/>
+  <!-- hard shadow -->
+  <polygon points="536.0,198.0 827.0,366.0 827.0,702.0 536.0,870.0 245.0,702.0 245.0,366.0" fill="#FF23FC" stroke="#FF23FC" stroke-width="32"/>
+  <!-- the cube: black, framed in white -->
+  <polygon points="486.0,148.0 777.0,316.0 777.0,652.0 486.0,820.0 195.0,652.0 195.0,316.0" fill="#000" stroke="#fff" stroke-width="32"/>
+  <!-- its lid and near edge: the T -->
+  <polygon points="195.0,316.0 486.0,148.0 777.0,316.0 536.0,455.1 536.0,791.1 486.0,820.0 436.0,791.1 436.0,455.1" fill="#fff"/>
+</svg>

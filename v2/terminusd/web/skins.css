@@ -142,6 +142,9 @@ textarea, input { caret-color: var(--accent); }
 .skin-sw { width: 44px; height: 30px; flex: none; border-radius: 3px; overflow: hidden; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 2fr 1fr; border: 1px solid var(--border); }
 .skin-sw > span:first-child { grid-column: 1 / -1; }
 .skins-foot { font-size: 11.5px; color: var(--text-muted); padding: 4px 4px 0; }
+.popover:has(> .skins) { max-height: calc(100dvh - 16px); overflow-y: auto; }
+.alerts-row:not([hidden]) { display: grid; gap: 4px; border-top: 1px solid var(--border); margin-top: 6px; padding-top: 8px; }
+.alerts-row .skin-opt { width: 100%; color: inherit; text-decoration: none; }
 
 /* ── Inline icons (stroke SVG, one weight) ─────────────────────────────────── */
 .nav-ico svg, .ico svg { width: 16px; height: 16px; display: block; }

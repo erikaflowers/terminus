@@ -59,10 +59,11 @@
 
   // ── An agent needs her ──────────────────────────────────────────────────────
   // Only while the app is open, and only for chats that aren't on screen. After a gap (the app was in the
-  // background) the first look just takes stock: the list already shows what changed.
+  // background) the first look just takes stock: the list already shows what changed. Once she leaves the app,
+  // alerts come from the host (terminusd/src/alerts.ts), with buttons.
   let states = null, looked = 0, skip = 0;
   function agents() {
-    if (typeof host === 'undefined' || !host || host.saved) return;
+    if (typeof host === 'undefined' || !host || host.saved || document.hidden) return;
     if (Date.now() - looked > 6000) skip = Date.now() + 5000;
     looked = Date.now();
     const now = new Map(host.sessions.map((s) => [s.id, s.state]));
@@ -76,7 +77,7 @@
   }
   setInterval(() => { checkOver(); agents(); }, 400);
   // Pings (notifyPing in factory.js) use the browser's Notification, which a web view doesn't have.
-  window.Notification = class { static permission = 'granted'; static requestPermission = async () => 'granted'; constructor(title, o = {}) { tell('notify', { title, body: o.body || '', sid: String(o.tag || '').replace(/^ping-/, '') }); } };
+  window.Notification = class { static permission = 'granted'; static requestPermission = async () => 'granted'; constructor(title, o = {}) { if (!document.hidden) tell('notify', { title, body: o.body || '', sid: String(o.tag || '').replace(/^ping-/, '') }); } };
 
   // ── What the app asks for ───────────────────────────────────────────────────
   const unsent = () => !!($('msg')?.value.trim() || (typeof attachmentText === 'function' && attachmentText()) || document.activeElement?.matches('input, textarea'));

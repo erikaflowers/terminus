@@ -136,13 +136,16 @@ function openPopover(anchor, html, bind, id) {
   pop.className = 'popover'; pop.id = 'popover'; popoverFor = id || null;
   pop.innerHTML = html;
   document.body.appendChild(pop);
+  placePopover(pop, anchor);
+  bind?.(pop);
+  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
+  return pop;
+}
+function placePopover(pop, anchor) {
   const r = anchor.getBoundingClientRect();
   const w = pop.offsetWidth, h = pop.offsetHeight;
   pop.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + 'px';
   pop.style.top = (r.top - h - 8 > 8 ? r.top - h - 8 : r.bottom + 8) + 'px';
-  bind?.(pop);
-  setTimeout(() => document.addEventListener('pointerdown', outside, true), 0);
-  return pop;
 }
 function outside(e) { if (!e.target.closest('#popover') && !e.target.closest('[data-pop]')) closePopover(); }
 function closePopover() {

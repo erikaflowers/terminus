@@ -1443,8 +1443,14 @@ function openSkins(btn) {
   const cur = document.documentElement.dataset.skin;
   const html = `<div class="skins"><div class="skins-h">Look</div>${SKINS.map((k) => `<button class="skin-opt${k.id === cur ? ' on' : ''}" data-skin="${k.id}">
     <span class="skin-sw">${k.sw.map((c) => `<span style="background:${c}"></span>`).join('')}</span><span><b>${esc(k.name)}</b><i>${esc(k.note)}</i></span></button>`).join('')}
-    <div class="skins-foot">Saved on ${esc(host?.host || 'the host')}, so every device follows.</div></div>`;
+    <div class="skins-foot">Saved on ${esc(host?.host || 'the host')}, so every device follows.</div><div class="alerts-row" hidden></div></div>`;
   openPopover(btn, html, (pop) => {
+    // The alerts row comes from the host a moment later and makes this taller: place it again, always whole on screen.
+    alertsRow(pop.querySelector('.alerts-row')).then(() => {
+      if (!pop.isConnected) return;
+      placePopover(pop, btn);
+      pop.style.top = Math.max(8, Math.min(parseFloat(pop.style.top), window.innerHeight - pop.offsetHeight - 8)) + 'px';
+    });
     for (const b of pop.querySelectorAll('[data-skin]')) b.onclick = async () => {
       const was = document.documentElement.dataset.skin, id = b.dataset.skin;
       applySkin(id); closePopover();
@@ -1453,6 +1459,30 @@ function openSkins(btn) {
   }, 'skins');
 }
 $('skin-btn').onclick = (e) => { e.stopPropagation(); if (popoverFor === 'skins') closePopover(); else openSkins(e.currentTarget); };
+
+// ── Alerts on her phone (terminusd/src/alerts.ts) ────────────────────────────────
+// The host sends one when an agent needs her and she isn't here. "Here" is a page she touched in the last minute.
+let usedAt = Date.now();
+for (const ev of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchmove']) addEventListener(ev, () => { usedAt = Date.now(); }, { passive: true, capture: true });
+function sayHere() {
+  if (document.hidden || !(document.hasFocus() || window.terminusApp) || Date.now() - usedAt > 60000) return;
+  fetch(BASE + 'api/here', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: '{}' }).catch(() => {});
+}
+sayHere(); setInterval(sayHere, 15000);
+async function alertsRow(el, state) {
+  const a = state || await api('api/alerts').catch(() => null);
+  if (!a || !el) return;
+  const how = a.way === 'app' ? 'In the Terminus app, with buttons to answer' : a.way === 'telegram' ? 'In Telegram, with buttons to answer' : 'Not set up yet';
+  const mine = window.terminusApp?.platform === 'ios' ? window.terminusApp.build : 0;
+  el.innerHTML = `<div class="skins-h">Alerts on your phone</div>
+    <button class="skin-opt" role="switch" aria-checked="${a.on}"${a.way ? '' : ' disabled'}><span><b>${a.on ? 'On' : 'Off'}</b><i>${how}${a.way && a.on ? ', when an agent needs you and you aren’t in Terminus' : ''}</i></span></button>
+    ${mine && a.app && Number(a.app.build) > Number(mine) ? `<a class="skin-opt" href="itms-services://?action=download-manifest&amp;url=${encodeURIComponent(new URL(BASE + 'app/manifest.plist', location.href).href)}"><span><b>Update the app</b><i>${esc(a.app.version)} (${esc(a.app.build)}) is ready to install</i></span></a>` : ''}`;
+  el.hidden = false;
+  el.querySelector('[role=switch]').onclick = async (e) => {
+    e.stopPropagation();
+    try { alertsRow(el, { ...a, ...(await api('api/alerts', { on: !a.on })) }); } catch (err) { alert(`Couldn't change it: ${err.message}`); }
+  };
+}
 
 // Start from the copy on this device (a few ms), then the host.
 Promise.race([Cache.ready, new Promise((r) => setTimeout(r, 500))]).then(() => {
