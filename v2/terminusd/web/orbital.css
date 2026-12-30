@@ -180,6 +180,7 @@ html[data-skin^='orbital'] :focus-visible { outline: 2px solid #FFAA00; outline-
 html[data-skin^='orbital'] .sidebar :focus-visible { box-shadow: none; }
 html[data-skin^='orbital'] :is(textarea, input):focus-visible { outline: 0; box-shadow: none; }
 html[data-skin^='orbital'] :is(textarea, input) { caret-color: var(--attn); }
+html[data-skin^='orbital'] ::placeholder { color: var(--text-muted); opacity: 1; }
 
 /* ── A pane's title sits in an ink block, flush with its top left corner. A chat keeps its portrait there,
       so there the block is the agent's name. ── */
@@ -224,6 +225,7 @@ html[data-skin^='orbital'] :is(.fx-chip:is(.pass, .fail, .pending), .st.warn) { 
 /* A chat that runs without asking is a warning from the system: orange on black. */
 html[data-skin^='orbital'] .sb-chip.m-bypass { background: #000000; border-color: #000000; color: #FFAA00; font-weight: 600; }
 html[data-skin='orbital-night'] .sb-chip.m-bypass { background: #1F1F1F; border-color: #1F1F1F; }
+html[data-skin='orbital'] .sb-chip.m-edits { color: #000000; }
 html[data-skin^='orbital'] .q-i { display: none; }
 html[data-skin^='orbital'] .row-opts .btn:not(.ghost):not(:disabled) { background: var(--attn); color: #000000; }
 
