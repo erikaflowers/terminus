@@ -1,0 +1,12 @@
+{
+  "name": "terminusd",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Terminus 2.0 host service (P0 spike): finds the host's tmux and Claude Code sessions, follows their transcripts, serves a read-only web view.",
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "devices": "node src/devices.ts"
+  }
+}

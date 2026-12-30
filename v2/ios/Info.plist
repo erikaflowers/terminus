@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array><dict>
+		<key>CFBundleURLName</key><string>Terminus</string>
+		<key>CFBundleURLSchemes</key><array><string>terminus2</string></array>
+	</dict></array>
+	<key>NSAppTransportSecurity</key>
+	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
+	<key>APSEnvironment</key><string>development</string>
+	<key>UIBackgroundModes</key>
+	<array><string>remote-notification</string></array>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key><string>pad</string>
+			<key>UIApplicationShortcutItemTitle</key><string>Notes and hopper</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key><string>square.and.pencil</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key><string>new</string>
+			<key>UIApplicationShortcutItemTitle</key><string>New session</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key><string>plus</string>
+		</dict>
+		<dict>
+			<key>UIApplicationShortcutItemType</key><string>factory</string>
+			<key>UIApplicationShortcutItemTitle</key><string>Factory</string>
+			<key>UIApplicationShortcutItemSubtitle</key><string>What's waiting on you</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key><string>tray.full</string>
+		</dict>
+	</array>
+</dict>
+</plist>

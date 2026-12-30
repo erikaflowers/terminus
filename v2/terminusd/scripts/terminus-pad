@@ -1,0 +1,56 @@
+#!/bin/bash
+# terminus-pad: find Allison's Terminus scratchpad for this chat's focus project (or the folder given).
+# Notes and the hopper (her ordered queue of prompts and ideas) live per project, not per agent, at
+#   ~/.terminus/projects/<project>/notes.md and hopper.md
+# where <project> is the repo's main checkout folder name, lower-cased (worktrees share it).
+# Read or edit them only when she asks.
+#
+#   terminus-pad            paths, the notes, then the hopper queue
+#   terminus-pad path       just the two paths
+#   terminus-pad notes      just the notes
+#   terminus-pad hopper …   the hopper: list, next [N], selected, show, start, done, add, suggest, edit…
+#                           (terminus-pad hopper help for all of it)
+#   terminus-pad -C <dir>   for another folder
+#   terminus-pad focus      which project Allison has this chat focused on (Terminus sets it)
+#   terminus-pad focus <project>|auto
+#                           move this chat's focus. Only when she asks ("switch to MatildaHome").
+# Without -C, inside a Terminus chat it uses the chat's focus project (locked or auto); otherwise the repo you're in.
+set -u
+api="http://127.0.0.1:${TERMINUS_PORT:-7870}/api/focus"
+pane=${TMUX_PANE:-}
+# Codex runs commands from one background service, so TMUX_PANE there is whichever pane started that service.
+# Its chat id is the one to go by.
+sid=${CODEX_THREAD_ID:-}; [ -n "$sid" ] && pane=
+if [ "${1:-}" = "focus" ]; then
+  [ -n "$pane$sid" ] || { echo "terminus-pad: not inside a tmux chat, so there's no Terminus focus." >&2; exit 1; }
+  if [ -n "${2:-}" ]; then
+    body=$(printf '{"pane":"%s","sid":"%s","project":"%s","by":"agent"}' "$pane" "$sid" "$(printf '%s' "$2" | tr -d '"\\')")
+    curl -s -m 3 -X POST -H 'Content-Type: application/json' -H 'X-Terminus: 1' --data "$body" "$api" || echo "terminus-pad: Terminus didn't answer (a sandbox may be blocking the network)." >&2; echo
+  else
+    curl -s -m 2 -G "$api" --data-urlencode "pane=$pane" --data-urlencode "sid=$sid" || echo "terminus-pad: Terminus didn't answer (a sandbox may be blocking the network)." >&2; echo
+  fi
+  exit
+fi
+dir=$PWD
+if [ "${1:-}" = "-C" ]; then dir=${2:?folder}; shift 2
+elif [ -n "$pane$sid" ]; then
+  f=$(curl -s -m 1 -G "$api" --data-urlencode "pane=$pane" --data-urlencode "sid=$sid" 2>/dev/null | sed -n 's/.*"dir":"\([^"]*\)".*/\1/p')
+  [ -n "$f" ] && [ -d "$f" ] && dir=$f
+fi
+common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || { echo "terminus-pad: $dir is not in a git repo, so it has no scratchpad." >&2; exit 1; }
+case $common in */.git) main=${common%/.git} ;; *) main=$(git -C "$dir" rev-parse --show-toplevel) ;; esac
+project=$(basename "$main" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^[^a-z0-9]+//')
+base="$HOME/.terminus/projects/$project"
+notes="$base/notes.md"; hopper="$base/hopper.md"
+hop() { node "$(dirname "$(realpath "$0")")/terminus-hopper" "$project" "$@"; }
+case "${1:-all}" in
+  path) echo "$notes"; echo "$hopper" ;;
+  notes) [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)" ;;
+  hopper|prompts) shift; [ "${1:-}" = "help" ] && set -- usage; hop "$@" ;;
+  all)
+    echo "Terminus scratchpad for \"$project\""
+    echo "notes:  $notes"; echo "hopper: $hopper"; echo
+    echo "── notes ──"; [ -f "$notes" ] && cat "$notes" || echo "(no notes yet)"; echo
+    echo "── hopper ──"; hop list ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac

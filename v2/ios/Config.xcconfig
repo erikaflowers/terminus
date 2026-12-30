@@ -1,0 +1,2 @@
+// Signing needs an Apple team. Put yours in Local.xcconfig (not in Git): DEVELOPMENT_TEAM = XXXXXXXXXX
+#include? "Local.xcconfig"

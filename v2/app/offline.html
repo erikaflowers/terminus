@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Terminus 2</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #2C2416; color: #F5EEE6; font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', sans-serif; -webkit-app-region: drag; }
+  .wrap { height: 100%; display: grid; place-items: center; text-align: center; padding: 24px; box-sizing: border-box; }
+  .mark { width: 64px; height: 64px; border-radius: 15px; background: #B85C38; color: #fff; font: 700 34px Georgia, serif; display: grid; place-items: center; margin: 0 auto 18px; }
+  h1 { font: 600 22px Georgia, serif; margin: 0 0 8px; }
+  p { color: #b9ad9c; margin: 4px 0; font-size: 14px; line-height: 1.5; }
+  code { color: #e8dccb; font-size: 12.5px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #F0B44C; margin-right: 6px; animation: b 1.4s infinite; }
+  @keyframes b { 50% { opacity: .3; } }
+</style>
+</head>
+<body>
+<div class="wrap"><div>
+  <div class="mark">T</div>
+  <h1>Can't reach the host</h1>
+  <p id="why"></p>
+  <p><code id="host"></code></p>
+  <p style="margin-top:14px"><span class="dot"></span>Trying again every 5 seconds. Your agents keep running on the host.</p>
+  <p style="margin-top:10px;font-size:12.5px">Check that Tailscale is connected on this Mac and that the host is awake.</p>
+</div></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById('host').textContent = q.get('host') || '';
+  document.getElementById('why').textContent = q.get('reason') ? `(${q.get('reason')})` : '';
+</script>
+</body>
+</html>
