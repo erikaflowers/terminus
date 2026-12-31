@@ -132,7 +132,7 @@ function openModeMenu(anchor) {
   const cur = currentMode(), tgt = modeIntent.target;
   const html = `<div class="pop-head">Permission mode <span class="dim">Shift+Tab steps through these</span></div>` +
     modeCycle().map((id) => { const m = MODE[id] || { label: id, tip: '' };
-      return `<button class="pop-item ${id === cur ? 'cur' : ''} ${id === tgt ? 'is-traversing' : ''}" data-mode="${id}"><span class="sb-chip mode ${m.cls || ''}">${id === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}</span><span class="pop-desc">${esc(m.tip)}</span>${id === cur ? '<span class="tick">✓</span>' : ''}</button>`; }).join('');
+      return `<button class="pop-item ${id === cur ? 'cur' : ''} ${id === tgt ? 'is-traversing' : ''}" data-mode="${id}"><span class="sb-chip mode ${m.cls || ''}"><span class="md-i" aria-hidden="true">${id === 'plan' ? '⏸' : '⏵⏵'}</span> ${esc(m.label)}</span><span class="pop-desc">${esc(m.tip)}</span>${id === cur ? '<span class="tick">✓</span>' : ''}</button>`; }).join('');
   openPopover(anchor, html, (pop) => {
     for (const b of pop.querySelectorAll('[data-mode]')) b.onclick = () => { closePopover(); requestMode(b.dataset.mode, anchor); };
   }, 'mode');
@@ -251,7 +251,7 @@ function renderStatus() {
     if (cx) parts.push(`<span class="sb-item" title="What Codex may do without asking">${esc(m.label)}</span>`);
     else {
     const tgt = modeIntent.sid === sid && modeIntent.target && modeIntent.target !== cur ? MODE[modeIntent.target] : null;
-    parts.push(`<button class="sb-chip mode ${m.cls}${Act.cls(sid + ':mode')}" data-act="mode" data-pop="1" title="${esc(m.tip)} · click to choose, Shift+Tab to step">${cur === 'plan' ? '⏸' : '⏵⏵'} ${esc(m.label)}${tgt ? ` <span class="to">→ ${esc(tgt.label)}</span>` : ''}</button>`);
+    parts.push(`<button class="sb-chip mode ${m.cls}${Act.cls(sid + ':mode')}" data-act="mode" data-pop="1" title="${esc(m.tip)} · click to choose, Shift+Tab to step"><span class="md-i" aria-hidden="true">${cur === 'plan' ? '⏸' : '⏵⏵'}</span> ${esc(m.label)}${tgt ? ` <span class="to">→ ${esc(tgt.label)}</span>` : ''}</button>`);
     }
   }
   const nx = st?.next;
@@ -304,8 +304,11 @@ function renderSendState() {
     const p = Act.phase(sid + ':send');
     send.disabled = !!p || convo.session?.state === 'offline';
     send.classList.toggle('is-traversing', p === 'traversing');
-    const m = sendMode();
-    send.textContent = m === 'side' ? (p ? 'Asking…' : 'Ask') : p ? 'Sending…' : 'Send';
+    const m = sendMode(), bang = m !== 'side' && isShellCmd();
+    $('composer').classList.toggle('bang', bang);
+    // The box's label says where the words go. For a plain message it isn't shown, only read out.
+    setHTML($('cmp-to'), m === 'side' ? '<i class="hl-i" aria-hidden="true"></i>Side question: not part of the chat' : bang ? '<i aria-hidden="true">!</i>Shell command: runs on the host' : `Message ${esc(convo.session?.agent ?? 'the agent')}`);
+    send.textContent = m === 'side' ? (p ? 'Asking…' : 'Ask') : p ? 'Sending…' : bang ? 'Run' : 'Send';
   }
   if (stop) {
     const p = Act.phase(sid + ':stop');
@@ -496,10 +499,12 @@ function composerKeydown(e) {
   }
 }
 
+/** Text that starts with ! runs in the agent's shell instead of going to the agent. */
+const isShellCmd = () => !!$('msg')?.value.startsWith('!') && !isCodex(convo?.session);
+
 function composerInput() {
   const ta = $('msg');
   autosize(); saveDraftSoon(); hist.i = -1;
-  ta.closest('.composer')?.classList.toggle('shell', ta.value.startsWith('!'));
   updatePalette(); renderAsk(); renderSendState();
 }
 
@@ -600,6 +605,7 @@ function composerHTML(s) {
       <div id="view-only" class="view-only-note"></div>
       <div id="attach" class="attach" hidden></div>
       <form class="composer" id="composer">
+        <label class="cmp-to" id="cmp-to" for="msg"></label>
         <button type="button" class="icon-btn attach-btn" id="attach-btn" title="Attach files or photos (or paste, or drop them here)" aria-label="Attach">${CLIP_SVG}</button><input type="file" id="attach-file" multiple hidden>
         <textarea id="msg" rows="1" placeholder="Message ${esc(s?.agent ?? 'the agent')}…" autocomplete="off" spellcheck="true"></textarea>
         <button type="button" class="btn ghost" id="stop" title="Interrupt (Esc)">Stop</button>
@@ -616,7 +622,6 @@ const hintText = () => (matchMedia('(pointer: coarse)').matches ? '' : isCodex(c
 function bindComposer() {
   const ta = $('msg');
   ta.value = Drafts.get(current) || drafts[current] || '';
-  ta.closest('.composer')?.classList.toggle('shell', ta.value.startsWith('!'));
   termOpen = false; termAuto = false; clearInterval(termTimer); closePalette();
   autosize();
   ta.addEventListener('input', composerInput);

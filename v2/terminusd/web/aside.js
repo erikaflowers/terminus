@@ -1,6 +1,6 @@
 // Terminus 2: what Send means while an agent is working. By default a side question (/btw): Claude Code
-// answers it straight away from what the agent already knows, without interrupting. The box turns yellow
-// to say so. The pills under it switch to a real message (the agent reads it at its next step) or run a
+// answers it straight away from what the agent already knows, without interrupting. The box changes colour
+// to say so (yellow, or blue under a header in the Orbital skins). The pills under it switch to a real message (the agent reads it at its next step) or run a
 // command that answers at once. When the agent finishes, the box is a normal message box again.
 'use strict';
 

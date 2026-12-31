@@ -360,9 +360,10 @@ table.projects td { padding: 8px 8px; }
 /* ── Composer round 2: status bar, live bar, palette, Terminal drawer, offline banner ── */
 .composer-box { max-width: 860px; margin: 0 auto; position: relative; }
 .composer-box .composer { max-width: none; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.composer.shell { border-color: var(--shell); box-shadow: 0 0 0 2px var(--shell-ring); }
-.composer.shell textarea { font-family: var(--font-mono); font-size: 13.5px; }
+.composer.bang { border-color: var(--shell); box-shadow: 0 0 0 2px var(--shell-ring); }
+.composer.bang textarea { font-family: var(--font-mono); font-size: 13.5px; }
 .composer.blocked { opacity: .65; }
+.cmp-to { display: none; } /* where the words go, said above them: the Orbital skins show it */
 .statusbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; min-height: 30px; background: var(--bg-secondary); border: 1px solid var(--border); border-top: 0; border-radius: 0 0 calc(14px * var(--round)) calc(14px * var(--round)); font-size: 12px; color: var(--text-secondary); }
 .sb-left { display: flex; align-items: center; gap: 6px 12px; flex-wrap: wrap; min-width: 0; }
 .sb-right { display: flex; gap: 6px; flex: none; }

@@ -280,7 +280,7 @@ const MODEL_SHORT = (m) => String(m || '').replace(/^claude-/, '').replace(/-(\d
 const running = (s) => (s?.subagents ?? []).filter((x) => x.running);
 function missionsChip(s) {
   const n = running(s).length;
-  return n ? `<span class="mission-chip" title="${esc(running(s).map((x) => x.desc).join('\n'))}">⑂ ${n} on mission${n > 1 ? 's' : ''}</span>` : '';
+  return n ? `<span class="mission-chip" title="${esc(running(s).map((x) => x.desc).join('\n'))}"><span class="hl-i" aria-hidden="true">⑂</span> ${n} on mission${n > 1 ? 's' : ''}</span>` : '';
 }
 function missionRow(sid, x) {
   const mins = x.startedAt ? waited(x.startedAt) : '';

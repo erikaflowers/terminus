@@ -1,7 +1,8 @@
 /* Orbital Brutalism, the Zero Vector brand's design system, as two Terminus skins. The source is the
-   orbital-brutalism repo (DESIGN.md, section 7 for apps), version 0.1.1 (652565d): change the system there,
-   then here. The colours are its adapters/terminus.css. Black and white carry everything; pink = your turn, green = working,
-   orange = the system talking, red = stop, and nothing else gets a colour. */
+   orbital-brutalism repo (DESIGN.md, section 7 for apps), version 1.0.0: change the system there,
+   then here. Black and white carry everything; pink = your turn, green = working, orange = the system
+   talking, red = stop, blue = beside the main thread (a side question, a helper), and nothing else gets a
+   colour. Blue never works alone: a side box has a header, a helper has its own mark. */
 
 @font-face { font-family: 'Figtree'; src: url('fonts/figtree-var.woff2') format('woff2'); font-weight: 300 900; font-display: swap; }
 @font-face { font-family: 'Inter'; src: url('fonts/inter-var.woff2') format('woff2'); font-weight: 100 900; font-display: swap; }
@@ -28,10 +29,12 @@ html[data-skin='orbital'] {
   --success: #007A3D; --success-bg: #DEFFEE; --success-ink: #007A3D; --success-tint: #DEFFEE;
   --error: #C92200; --error-bg: #FFE9E3; --error-ink: #C92200; --error-line: #C92200; --error-tint: #FFE9E3;
   --warning: #8A5A00; --warning-bg: #FFF1D1; --warning-ink: #8A5A00; --warning-line: #8A5A00; --warning-tint: #FFAA00; --warning-soft: #FFF1D1; --warning-mid: #8A5A00;
-  /* Modes and information are not states, so they get no colour of their own. */
+  /* Beside the main thread. Edges and small words use the ink: the blue itself is 3.1 to 1 on white. */
+  --side: #0095FF; --side-ink: #0062A8; --side-wash: #E3F2FF;
+  /* Information is not a signal, so it gets no colour. Modes are told apart by fill, mark and word: see below. */
   --info: #000000; --info-ink: #000000; --info-tint: #F4F4F4;
-  --auto-tint: #F4F4F4; --auto-line: #000000; --auto-ink: #000000;
-  --plan-tint: #F4F4F4; --plan-line: #000000; --plan-ink: #000000;
+  --auto-tint: #000000; --auto-line: #000000; --auto-ink: #FFFFFF;
+  --plan-tint: #FFFFFF; --plan-line: #000000; --plan-ink: #000000;
   --shell: #000000; --shell-ring: rgba(0,0,0,.14);
   --code-bg: #000000; --code-fg: #E6E6E6;
   --term-bg0: #000000; --term-fg0: #E6E6E6; --term-head: #111111; --term-key: #1F1F1F; --term-key-line: #6E6E6E; --term-dim: #999999; --term-border: #000000;
@@ -59,9 +62,10 @@ html[data-skin='orbital-night'] {
   --success: #00FF80; --success-bg: #00301A; --success-ink: #00FF80; --success-tint: #00301A;
   --error: #FF5B3A; --error-bg: #360D00; --error-ink: #FF5B3A; --error-line: #FF5B3A; --error-tint: #360D00;
   --warning: #FFAA00; --warning-bg: #2E1F00; --warning-ink: #FFAA00; --warning-line: #FFAA00; --warning-tint: #2E1F00; --warning-soft: #2E1F00; --warning-mid: #FFAA00;
+  --side: #0095FF; --side-ink: #0095FF; --side-wash: #001F38;
   --info: #FFFFFF; --info-ink: #FFFFFF; --info-tint: #111111;
-  --auto-tint: #111111; --auto-line: #6E6E6E; --auto-ink: #FFFFFF;
-  --plan-tint: #111111; --plan-line: #6E6E6E; --plan-ink: #FFFFFF;
+  --auto-tint: #FFFFFF; --auto-line: #FFFFFF; --auto-ink: #000000;
+  --plan-tint: #000000; --plan-line: #FFFFFF; --plan-ink: #FFFFFF;
   --shell: #FFFFFF; --shell-ring: rgba(255,255,255,.18);
   --code-bg: #111111; --code-fg: #E6E6E6;
   --term-bg0: #000000; --term-fg0: #E6E6E6; --term-head: #111111; --term-key: #1F1F1F; --term-key-line: #6E6E6E; --term-dim: #999999; --term-border: #6E6E6E;
@@ -122,19 +126,57 @@ html[data-skin^='orbital'] :is(.net-dot.fair, .light.warn, .mission.stall .m-dot
 html[data-skin^='orbital'] .fx-dial.hot { background: var(--attn); border-color: #000000; }
 html[data-skin^='orbital'] .fx-dial.hot :is(b, span, i) { color: #000000; }
 html[data-skin^='orbital'] :is(.pill.waiting, .fx-kind.prompt, .hp-badge.sug) { background: var(--attn); color: #000000; font-weight: 700; }
-html[data-skin^='orbital'] .pill.working { background: #000000; color: var(--live); font-weight: 700; }
-html[data-skin='orbital-night'] .pill.working { background: #1F1F1F; }
+html[data-skin^='orbital'] :is(.pill.working, .fx-dial.live b) { background: #000000; color: var(--live); font-weight: 700; }
+html[data-skin='orbital-night'] :is(.pill.working, .fx-dial.live b) { background: #1F1F1F; }
+html[data-skin^='orbital'] .fx-dial.live b { align-self: flex-start; padding: 0 8px; }
 html[data-skin^='orbital'] :is(.prompt-card, .qform, .attn.waiting) { background: var(--bg-card); border: 2px solid var(--attn); }
 html[data-skin^='orbital'] .fx-form .qform { border: 0; }
 html[data-skin^='orbital'] .fx-item.prompt { background: var(--bg-card); border: 2px solid var(--attn); }
 html[data-skin^='orbital'] :is(.prompt-state, .mob-st.waiting, .mob-list h2.hot) { color: var(--you-ink); }
 html[data-skin^='orbital'] :is(table.sessions tr.waiting, .mob-row.waiting) { background: var(--bg-card); box-shadow: inset 0 0 0 2px var(--attn); }
 html[data-skin^='orbital'] .prompt-opts .btn:not(.ghost), html[data-skin^='orbital'] .fx-item.prompt .fx-acts .btn:not(.ghost), html[data-skin^='orbital'] .qf-acts .btn:not(.ghost) { background: var(--attn); color: #000000; }
-/* A side question isn't your turn; it only goes somewhere else. */
-html[data-skin^='orbital'] .composer.side { background: var(--bg-card); border: 1px dashed var(--ink); box-shadow: none; }
-html[data-skin^='orbital'] :is(.composer.side #send, .ask-seg button[data-as=side].on) { background: var(--btn-bg); color: var(--btn-fg); border-color: var(--btn-bg); }
-html[data-skin^='orbital'] :is(.aside-note, .msg-aside) { background: var(--bg-secondary); border: 1px dashed var(--border); border-radius: 0; }
-html[data-skin^='orbital'] .msg-aside .as-q b { color: var(--text-primary); }
+
+/* ── Beside the main thread is blue. Where the words go is never a guess: a frame, a wash, a header that is
+      also the field's label, and a button that says Ask. A shell command flips the whole box instead. ── */
+html[data-skin^='orbital'] .composer { flex-wrap: wrap; }
+html[data-skin^='orbital'] .composer textarea { min-width: 0; }
+html[data-skin^='orbital'] .composer:is(.side, .bang) .cmp-to { display: flex; align-items: center; gap: 8px; flex: 0 0 calc(100% + 8px); margin-left: -8px; padding: 6px 12px; font: 700 13px/1.3 var(--font-heading); cursor: text; }
+html[data-skin^='orbital'] .cmp-to i { font-style: normal; }
+html[data-skin^='orbital'] .composer.side { background: var(--side-wash); border: 2px solid var(--side-ink); box-shadow: none; }
+html[data-skin^='orbital'] .composer.side .cmp-to { background: var(--side); color: #000000; }
+html[data-skin^='orbital'] .composer.side ::placeholder { color: var(--text-secondary); }
+html[data-skin^='orbital'] :is(.composer.side #send, .ask-seg button[data-as=side].on) { background: var(--side); color: #000000; }
+html[data-skin^='orbital'] .composer.side #send { border-color: var(--side-ink); } /* blue on its own wash is only 2.7 to 1 */
+html[data-skin^='orbital'] .composer.side #send:not(:disabled):hover { background: #000000; color: var(--side); }
+html[data-skin^='orbital'] .composer.bang { background: var(--ink); border: 2px solid var(--ink); box-shadow: none; }
+html[data-skin^='orbital'] .composer.bang .cmp-to { border-bottom: 1px solid var(--bg-primary); color: var(--bg-primary); font-family: var(--font-mono); }
+html[data-skin^='orbital'] .composer.bang :is(textarea, .attach-btn, .btn.ghost) { color: var(--bg-primary); }
+html[data-skin^='orbital'] .composer.bang :is(.attach-btn, .btn.ghost) { background: transparent; border-color: var(--bg-primary); }
+html[data-skin^='orbital'] .composer.bang #send { background: var(--bg-primary); color: var(--ink); }
+html[data-skin^='orbital'] .composer.bang #send:not(:disabled):hover { background: var(--live); color: #000000; }
+html[data-skin^='orbital'] .aside-note { background: var(--side); border: 0; border-radius: 0; color: #000000; }
+html[data-skin^='orbital'] .aside-note .btn.ghost { background: transparent; border-color: #000000; color: #000000; }
+html[data-skin^='orbital'] .aside-note .btn.ghost:not(:disabled):hover { background: #000000; border-color: #000000; color: var(--side); }
+html[data-skin^='orbital'] .msg-aside { background: var(--side-wash); border: 2px solid var(--side-ink); border-radius: 0; }
+html[data-skin^='orbital'] .msg-aside .as-q b { display: inline-block; margin-right: 6px; padding: 1px 7px; background: var(--side); color: #000000; font: 700 12px/1.5 var(--font-heading); }
+html[data-skin^='orbital'] .msg-aside .as-f { color: var(--text-secondary); }
+html[data-skin^='orbital'] .msg-aside code { background: var(--bg-primary); }
+
+/* A helper has its own mark, two blocks with one stepping out from the other: blue at work, an ink block
+   when it's back, orange when it has gone quiet. */
+html[data-skin^='orbital'] { --helper: polygon(0 0, 58% 0, 58% 42%, 100% 42%, 100% 100%, 42% 100%, 42% 58%, 0 58%); }
+html[data-skin^='orbital'] .hl-i { display: inline-block; flex: none; width: 11px; height: 11px; background: currentColor; clip-path: var(--helper); font-size: 0; overflow: hidden; vertical-align: -1px; }
+html[data-skin^='orbital'] :is(.mission, .bg-row) .m-dot { width: 12px; height: 12px; border-radius: 0; }
+html[data-skin^='orbital'] :is(.mission.run, .bg-row) .m-dot { background: var(--side-ink); clip-path: var(--helper); animation: none; }
+html[data-skin^='orbital'] .mission.back .m-dot { background: var(--ink); }
+html[data-skin^='orbital'] .mission.stall .m-dot { box-shadow: inset 0 0 0 1.5px var(--ink); } /* orange on white is 1.9 to 1 */
+html[data-skin^='orbital'] :is(.mission-chip, .tmission.run) { background: #000000; color: var(--side); font-weight: 700; }
+html[data-skin='orbital-night'] :is(.mission-chip, .tmission.run) { background: #1F1F1F; }
+html[data-skin^='orbital'] .tmission.run::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 5px; background: currentColor; clip-path: var(--helper); }
+html[data-skin^='orbital'] :is(.m-live, .mv-step.now) { color: var(--side-ink); }
+html[data-skin^='orbital'] .nav-out { padding: 0; background: none; color: var(--side); font-weight: 700; }
+html[data-skin^='orbital'] .nav-out .hl-i { margin-right: 3px; }
+html[data-skin^='orbital'] .nav-item.active .nav-out { color: #0062A8; }
 
 /* ── Rows and frames: hairlines between things in a list, black edges round panes and controls ── */
 html[data-skin^='orbital'] :is(.fx-item, .card) { border-left: 1px solid var(--border); }
@@ -166,7 +208,9 @@ html[data-skin='orbital-night'] .nav-item.active :is(.sub, .nav-meta) { color: #
 html[data-skin^='orbital'] .msg-user { background: var(--bg-card); border: 1px solid var(--border); }
 html[data-skin^='orbital'] .msg-assistant { line-height: 1.6; }
 html[data-skin^='orbital'] :is(.work, .tool) { border-color: var(--border-light); background: none; }
-html[data-skin^='orbital'] .composer:focus-within { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+html[data-skin^='orbital'] .composer:focus-within { position: relative; z-index: 1; border-color: var(--ink); box-shadow: 0 0 0 2px var(--ink); }
+html[data-skin^='orbital'] .composer.side:focus-within { border-color: var(--side-ink); }
+html[data-skin^='orbital'] .composer:is(.side, .bang):focus-within { box-shadow: 0 0 0 2px var(--bg-primary), 0 0 0 4px var(--ink); }
 
 /* ── Buttons and links ── */
 html[data-skin^='orbital'] .btn { border: 1px solid var(--btn-bg); }
@@ -178,6 +222,8 @@ html[data-skin^='orbital'] .msg-assistant a:not(.board-link) { color: var(--text
 html[data-skin^='orbital'] .msg-assistant a:not(.board-link):hover { background: var(--live); color: #000000; }
 html[data-skin^='orbital'] :focus-visible { outline: 2px solid #FFAA00; outline-offset: 1px; box-shadow: 0 0 0 5px var(--ink); }
 html[data-skin^='orbital'] .sidebar :focus-visible { box-shadow: none; }
+/* In packed rows the ring sits inside, so the next row can't cover it. */
+html[data-skin^='orbital'] :is(.nav-item, .pop-item, .pal-item, .entry, .fx-row, .mob-row, .mission, .pop-seg button, .ask-seg button, .pad-tabs button):focus-visible { outline-offset: -4px; box-shadow: inset 0 0 0 2px #000000; }
 html[data-skin^='orbital'] :is(textarea, input):focus-visible { outline: 0; box-shadow: none; }
 html[data-skin^='orbital'] :is(textarea, input) { caret-color: var(--attn); }
 html[data-skin^='orbital'] ::placeholder { color: var(--text-muted); opacity: 1; }
@@ -200,10 +246,14 @@ html[data-skin='orbital'] { --pick-arrow: url("data:image/svg+xml,%3Csvg xmlns='
 html[data-skin='orbital-night'] { --pick-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' stroke='%23fff' stroke-width='2'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E"); }
 html[data-skin^='orbital'] select { appearance: none; -webkit-appearance: none; border-radius: 0; padding-right: 28px; background-image: var(--pick-arrow); background-repeat: no-repeat; background-position: right 9px center; }
 html[data-skin^='orbital'] input[type='checkbox'] { appearance: none; -webkit-appearance: none; flex: none; width: 16px; height: 16px; margin: 0; border: 2px solid var(--ink); border-radius: 0; background: var(--bg-primary); vertical-align: -3px; }
-html[data-skin^='orbital'] input[type='checkbox']:checked { background: var(--live); box-shadow: inset 0 0 0 2px var(--bg-primary); }
+/* Ticked is a black box with a green tick, so the state doesn't rest on the green. */
+html[data-skin^='orbital'] { --tick: polygon(8% 48%, 26% 30%, 42% 48%, 76% 10%, 94% 28%, 42% 86%); }
+html[data-skin^='orbital'] input[type='checkbox']:checked { display: inline-grid; place-items: center; background: #000000; }
+html[data-skin^='orbital'] input[type='checkbox']:checked::before { content: ''; width: 12px; height: 12px; background: var(--live); clip-path: var(--tick); }
 html[data-skin^='orbital'] input[type='checkbox']:disabled { border-style: dashed; border-color: var(--text-muted); }
 html[data-skin^='orbital'] .todo .box { border: 2px solid var(--ink); color: transparent; }
-html[data-skin^='orbital'] .todo.completed .box { background: var(--live); border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--bg-primary); }
+html[data-skin^='orbital'] .todo.completed .box { background: #000000; border-color: var(--ink); font-size: 0; }
+html[data-skin^='orbital'] .todo.completed .box::before { content: ''; width: 11px; height: 11px; background: var(--live); clip-path: var(--tick); }
 html[data-skin^='orbital'] .spinner { border: 0; border-radius: 0; background: linear-gradient(var(--live), var(--live)) 0 0 / 50% 50% no-repeat #000000; animation: ob-orbit 1.6s steps(1) infinite; }
 html[data-skin='orbital-night'] .spinner { background-color: #4A4A4A; }
 @media (prefers-reduced-motion: reduce) { html[data-skin^='orbital'] .spinner { animation: none; } }
@@ -222,10 +272,13 @@ html[data-skin^='orbital'] :is(.fx-chip, .fx-kind:not(.prompt), .st) { padding-l
 html[data-skin^='orbital'] .fx-kind:not(.prompt) { padding: 1px 6px; border: 1px solid var(--border); color: var(--text-primary); font-family: var(--font-heading); font-weight: 700; }
 html[data-skin^='orbital'] .st.ok { color: var(--text-secondary); }
 html[data-skin^='orbital'] :is(.fx-chip:is(.pass, .fail, .pending), .st.warn) { font-weight: 600; }
-/* A chat that runs without asking is a warning from the system: orange on black. */
-html[data-skin^='orbital'] .sb-chip.m-bypass { background: #000000; border-color: #000000; color: #FFAA00; font-weight: 600; }
-html[data-skin='orbital-night'] .sb-chip.m-bypass { background: #1F1F1F; border-color: #1F1F1F; }
-html[data-skin='orbital'] .sb-chip.m-edits { color: #000000; }
+/* How much a chat may do before it asks: an outline only plans, a solid block acts, orange acts without asking. */
+html[data-skin^='orbital'] .sb-chip.mode { font-family: var(--font-heading); font-weight: 700; }
+html[data-skin^='orbital'] .sb-chip:is(.m-bypass, .m-edits) { background: #FFAA00; border-color: var(--ink); color: #000000; }
+html[data-skin^='orbital'] .md-i { display: inline-block; width: 11px; height: 11px; margin-right: 3px; background: currentColor; font-size: 0; overflow: hidden; vertical-align: -1px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+html[data-skin^='orbital'] .m-auto .md-i { clip-path: polygon(0 0, 50% 50%, 50% 0, 100% 50%, 50% 100%, 50% 50%, 0 100%); }
+html[data-skin^='orbital'] .m-plan .md-i { clip-path: polygon(0 0, 100% 0, 100% 18%, 0 18%, 0 41%, 100% 41%, 100% 59%, 0 59%, 0 82%, 60% 82%, 60% 100%, 0 100%); }
+html[data-skin^='orbital'] .m-manual .md-i { display: none; }
 html[data-skin^='orbital'] .q-i { display: none; }
 html[data-skin^='orbital'] .row-opts .btn:not(.ghost):not(:disabled) { background: var(--attn); color: #000000; }
 
@@ -254,4 +307,31 @@ html[data-skin^='orbital'] .agent-pick .run { position: static; margin-left: aut
   html[data-skin^='orbital'] .topnav:not(:has(> .avatar)) .who .sub { display: none; }
   html[data-skin^='orbital'] .shell.show-inspector .inspector { border-left: 0; }
   html[data-skin^='orbital'] .composer textarea { padding: 12px 6px; }
+  html[data-skin^='orbital'] .composer .attach-btn { margin-bottom: 4px; }
+}
+
+/* ── A finger: 48px for what gets pressed most, 44px for the tight ones ── */
+@media (pointer: coarse) {
+  html[data-skin^='orbital'] :is(.btn, .ask-seg button, .pop-item, .pal-item, .pop-seg button, .tray .sb-chip, .tray-cmds .ask-cmd, .pad-tabs button) { min-height: 44px; }
+  html[data-skin^='orbital'] :is(.composer .btn, .prompt-opts .btn, .qf-acts .btn, .nav-item, .modal .btn) { min-height: 48px; }
+}
+
+/* ── More contrast, when the device asks for it: greys go, hairlines become ink, small colour words reach 7 to 1 ── */
+@media (prefers-contrast: more) {
+  html[data-skin='orbital'] { --text-secondary: #000000; --text-muted: #333333; --idle: #333333; --border-light: #000000; --you-ink: #8A0088; --success: #00592D; --success-ink: #00592D; --warm: #6B4600; --warning: #6B4600; --warning-ink: #6B4600; --warning-line: #6B4600; --warning-mid: #6B4600; --error: #9E1B00; --error-ink: #9E1B00; --error-line: #9E1B00; --side-ink: #004A80; }
+  html[data-skin='orbital-night'] { --text-primary: #FFFFFF; --text-secondary: #FFFFFF; --text-muted: #DDDDDD; --idle: #DDDDDD; --border: #FFFFFF; --border-light: #FFFFFF; --you-ink: #FF8CFD; --error: #FF9A85; --error-ink: #FF9A85; --error-line: #FF9A85; --side-ink: #7CC8FF; }
+  html[data-skin^='orbital'] { --sidebar-muted: #DDDDDD; --sidebar-text2: #FFFFFF; --sidebar-border: #FFFFFF; --term-dim: #DDDDDD; }
+}
+
+/* ── Forced colours (Windows contrast themes): what a fill or a shadow said is said again in the reader's own ── */
+@media (forced-colors: active) {
+  html[data-skin^='orbital'] :is(.hl-i, .md-i, .m-dot, .dot, .work-mark, .spinner) { forced-color-adjust: none; }
+  html[data-skin^='orbital'] :is(.hl-i, .md-i, .mission .m-dot, .bg-row .m-dot) { background: CanvasText; }
+  html[data-skin^='orbital'] :is(input[type='checkbox'], .todo .box)::before, html[data-skin^='orbital'] :is(.meter, .fx-bar) i { forced-color-adjust: none; background: CanvasText !important; }
+  html[data-skin^='orbital'] .composer:is(.side, .bang) { border-width: 3px; }
+  html[data-skin^='orbital'] .cmp-to { border-bottom: 1px solid CanvasText; }
+  html[data-skin^='orbital'] .composer:focus-within { outline: 3px solid Highlight; outline-offset: 2px; }
+  html[data-skin^='orbital'] :is(.nav-item.active, .pal-item.sel, .ask-seg button.on) { forced-color-adjust: none; background: Highlight; color: HighlightText; }
+  html[data-skin^='orbital'] :is(.nav-item.active, .pal-item.sel) * { color: HighlightText !important; }
+  html[data-skin^='orbital'] :focus-visible { outline-color: Highlight; }
 }
