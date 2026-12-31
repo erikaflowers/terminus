@@ -448,7 +448,7 @@ function navRow(el, s, pinned) {
   const when = s.state === 'working' ? 'now' : s.lastAt ? ago(s.lastAt).replace(' ago', '').replace('just now', 'now') : '';
   const proj = s.repo ? ` <span class="nav-proj${s.focusLocked ? ' locked' : ''}" title="Focus: ${esc(s.repo)}${s.focusLocked ? ' (locked)' : ' (auto)'}">${s.focusLocked ? LOCK_SVG : ''}${esc(s.repo)}</span>` : '';
   const html = `${avatar(s)}<span class="txt"><span class="name">${esc(s.agent)}${codexTag(s)}${extra}${proj}</span><span class="sub">${sub}</span></span>
-    <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions">⑂${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
+    <span class="nav-meta">${out ? `<span class="nav-out" title="${out} subagent${out > 1 ? 's' : ''} on missions"><span class="hl-i" aria-hidden="true">⑂</span>${out}</span>` : ''}<span class="nav-when">${esc(when)}</span>
     <button class="nav-pin" title="${pinned ? 'Unpin' : 'Pin to the top'}" aria-label="${pinned ? 'Unpin' : 'Pin'}">${pinned ? '<svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>' : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l-1 6 4 4H6l4-4z"/><path d="M12 13v8" fill="none"/></svg>'}</button>${s.state === 'offline' && !pinned ? '<button class="nav-close" title="Close this chat (its history is kept)" aria-label="Close chat">✕</button>' : ''}</span>`;
   if (setHTML(el, html)) {
     el.querySelector('.nav-pin').onclick = (e) => { e.preventDefault(); e.stopPropagation(); togglePin(s); };
@@ -616,7 +616,6 @@ async function submit(clear) {
     if (ta.value === typed) ta.value = '';
     if (att) clearAttachments();
     drafts[c.id] = ''; Drafts.set(c.id, ta.value); autosize();
-    ta.closest('.composer')?.classList.remove('shell');
     if (history[history.length - 1] !== text) { history.push(text); while (history.length > 50) history.shift(); localStorage.setItem('terminus.history', JSON.stringify(history)); }
     pend && (pend.at = Date.now()); // the "hasn't shown up yet" clock starts once it's typed
     renderPending(); toBottom(true);
