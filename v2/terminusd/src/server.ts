@@ -30,7 +30,7 @@ import { homedir } from 'node:os';
 // one ongoing relationship whose project changes. Auto follows the repo the agent's tools touched
 // last; sending from Terminus locks it to what she was looking at, and she can change it any time.
 // The agent is told the locked focus on every prompt: Claude Code by its UserPromptSubmit hook
-// (/api/focus?hook=1), Codex by a note put ahead of each message sent from here (actCodex).
+// (POST /api/focus), Codex by a note put ahead of each message sent from here (actCodex).
 const STATE_FILE = process.env.TERMINUS_STATE ?? join(homedir(), '.config', 'terminus', 'state.json');
 interface Focus { dir: string; at: string; by: string }
 let store: { pins: Record<string, string>; focus: Record<string, Focus>; told: Record<string, string> } = { pins: {}, focus: {}, told: {} };
@@ -100,12 +100,12 @@ async function viewingNote(s: ClaudeSession): Promise<string> {
   return `Terminus document pane: Allison has ${where} open beside this chat${w.editing ? ', in edit mode' : ''}${w.saved ? ` (she last saved her own edits at ${w.saved})` : ''}. "This doc" or "the file" means it. If you change the file she sees your edit live; re-read it before editing, since she may have changed it.`;
 }
 
-/** What the agent is told with each prompt: the locked focus (nothing on Auto) and any open document. */
-async function focusNote(s: ClaudeSession): Promise<string> {
+/** What the agent is told with each prompt: the locked focus (nothing on Auto), any open document, and the device she sent it from. */
+async function focusNote(s: ClaudeSession, device = ''): Promise<string> {
   const f = lockNote(s);
   const v = await viewingNote(s);
   const net = s.engine === 'codex' && v && viewing.get(chatKey(s))?.board ? "Your sandbox may block the network. If a call to the board's address fails, ask to run that command outside the sandbox." : '';
-  return [f, v, net].filter(Boolean).join('\n');
+  return [f, v, net, device].filter(Boolean).join('\n');
 }
 function lockNote(s: ClaudeSession): string {
   const c = repoChoice(s);
@@ -147,6 +147,7 @@ import { validProject, getPad, saveNotes, promptOp } from './pad.ts';
 import { getHopper, hopperOp, hopperText, hopperCounts } from './hopper.ts';
 import { isShell, shellGet, shellPost } from './shell.ts';
 import * as alerts from './alerts.ts';
+import { deviceLine, remember, take } from './sentfrom.ts';
 import * as phoneapp from './phoneapp.ts';
 
 const PORT = Number(process.env.TERMINUS_PORT ?? 7870);
@@ -178,7 +179,7 @@ peers.who = ({ pid, title }) => {
 const NOT_CODEX = (agent: string) => `${agent} runs on Codex, and Terminus can't do that with Codex chats yet. Use its terminal.`;
 const choiceOf = (s: ClaudeSession) => (s.engine === 'codex' && s.waiting ? codex.codexChoice(s.id) : undefined);
 /** What the app can do to a Codex session. Each one is Codex's own request; only the Terminal's keys go to the pane. */
-async function actCodex(s: ClaudeSession, what: string, body: any, log: (s: string) => void): Promise<object> {
+async function actCodex(s: ClaudeSession, what: string, body: any, log: (s: string) => void, device: string): Promise<object> {
   const to = `${s.agent} (${s.tmuxSession}, codex)`, t = codexT(s.id);
   if (what === 'keys') {
     if (!s.paneId) throw new Error('its terminal is closed');
@@ -193,7 +194,7 @@ async function actCodex(s: ClaudeSession, what: string, body: any, log: (s: stri
     if (!text.trim()) throw new Error('empty message');
     const fc = repoChoice(s);
     if (!fc.pinned && fc.source === 'touched' && fc.dir) setFocus(s, fc.dir, 'send'); // as for Claude Code, below
-    const r = await codex.codexSend(s.id, text, () => focusNote(s));
+    const r = await codex.codexSend(s.id, text, () => focusNote(s, device));
     log(`send ${to} ${text.length} chars${r.added ? ' (added to its job)' : ''}`);
     return r;
   }
@@ -297,14 +298,14 @@ Object.assign(alerts.host, {
   log: (x: string) => console.log(`${new Date().toISOString()} ${x}`),
   ask: (sid: string) => { const s = sessions.find((x) => x.id === sid); if (s) transcriptFor(s); return s ? openAsk(s) : null; },
   // In through the same door as a tap in Terminus, with all of its checks.
-  answer: async (a: alerts.Ask, w: { option?: string; text?: string }) => {
+  answer: async (a: alerts.Ask, w: { option?: string; text?: string }, from: string) => {
     const s = sessions.find((x) => x.id === a.sid)!, n = Number(w.option);
     const [what, body]: [string, object] =
       a.kind === 'question' ? ['answer', { id: a.key, answers: [w.text ? { picks: [], other: w.text } : { picks: [n] }] }]
       : a.kind === 'plan' ? ['answer', w.text ? { id: a.key, option: alerts.planTextOption(promptOf(s)), text: w.text } : { id: a.key, option: n }]
       : a.kind === 'prompt' ? (s.engine ? ['answer', { id: choiceOf(s)?.id, option: n }] : ['key', { key: String(n) }])
       : ['send', { text: w.text ?? a.options.find((o) => o.n === w.option)!.label }];
-    const r = await fetch(`http://${BIND}:${PORT}/api/session/${a.sid}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1' }, body: JSON.stringify(body) });
+    const r = await fetch(`http://${BIND}:${PORT}/api/session/${a.sid}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Terminus': '1', 'X-Terminus-From': from }, body: JSON.stringify(body) });
     if (!r.ok) throw Object.assign(new Error(((await r.json().catch(() => ({}))) as any).error ?? 'It did not go through.'), { code: 'failed' });
   },
 });
@@ -690,6 +691,17 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     if (ev) rescanSoon({ sid: ev.sid, event: ev.event, type: ev.type });
     return json(res, { ok: !!ev });
   }
+  // The prompt hook (scripts/terminus-focus-hook.sh): what Claude Code is told with the prompt it just got.
+  if (path === '/api/focus' && req.headers['x-terminus-hook'] === '1') {
+    const say = (t: string) => send(res, 200, t, 'text/plain; charset=utf-8');
+    let d: any;
+    try { d = await readBody(req, 4 << 20); } catch { return say(''); }
+    if (who !== 'local') return json(res, { error: 'local hooks only' }, 403);
+    const pane = req.headers['x-terminus-pane'];
+    const s = sessions.find((x) => x.id === d.session_id) ?? sessions.find((x) => pane && x.paneId === pane);
+    if (!s) return say('');
+    try { return say(await focusNote(s, take(chatKey(s), d.prompt))); } catch (e) { console.error('focus note', e); return say(''); }
+  }
   let body: any;
   try { body = await readBody(req, path === '/api/upload' ? Math.ceil(MAX_UPLOAD * 1.4) + 4096 : undefined); } catch (e: any) { return json(res, { error: e.message === 'message too long' && path === '/api/upload' ? 'files are limited to 25 MB' : e.message }, 400); }
   if (req.headers['x-terminus'] !== '1' || !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
@@ -705,11 +717,14 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
     const m = path.match(/^\/api\/session\/([0-9a-f-]{36})\/(send|btw|key|keys|mode|model|models|effort|answer|rewind|end|restart)$/);
     if (m) {
       if (who !== 'local') alerts.here();
+      // An answer given on an alert comes back in through this door from this machine, and says whose phone it was.
+      const on = who === 'local' ? String(req.headers['x-terminus-from'] ?? '') : '';
+      const device = on ? deviceLine(on, '', true) : deviceLine(who, String(req.headers['user-agent'] ?? ''));
       const s = sessions.find((x) => x.id === m[1]);
       if (!s) return json(res, { error: 'no such session' }, 404);
       if (s.engine) {
         if (m[2] === 'send' && s.waiting) return json(res, { error: `${s.agent} has a question open. Answer it first, then send.` }, 409);
-        const t0 = Date.now(), r = await actCodex(s, m[2], body, log);
+        const t0 = Date.now(), r = await actCodex(s, m[2], body, log, device);
         setTimeout(scan, 300);
         return json(res, { ok: true, ...r, chrome: codex.codexChrome(codexT(s.id)), ms: Date.now() - t0 });
       }
@@ -813,10 +828,13 @@ async function handlePost(req: IncomingMessage, res: ServerResponse, path: strin
         const ch = chrome(s.paneId);
         if (ch?.picker) return { error: `${s.agent}'s terminal has a menu open. Finish it in the Terminal panel (or press Esc there), then send.`, code: 'picker' };
         if (ch?.input.text && !body.clear) return { error: 'The terminal\'s input box already has text in it.', code: 'box-has-text', boxText: redact(ch.input.text) };
-        await sendText(s.paneId, text, {
-          clearLines: ch?.input.text && body.clear ? ch.input.text.split('\n').length : 0,
-          leaveShell: !!ch?.input.shell && !text.startsWith('!'),
-        });
+        const forget = device ? remember(chatKey(s), text, device) : () => {}; // before it's typed: the hook can ask at once
+        try {
+          await sendText(s.paneId, text, {
+            clearLines: ch?.input.text && body.clear ? ch.input.text.split('\n').length : 0,
+            leaveShell: !!ch?.input.shell && !text.startsWith('!'),
+          });
+        } catch (e) { forget(); throw e; }
         log(`send ${s.agent} (${s.tmuxSession} ${s.paneId}) ${text.length} chars${body.clear ? ' (cleared box)' : ''}`);
       } else if (m[2] === 'keys') {
         sendRaw(s.paneId, body.keys);

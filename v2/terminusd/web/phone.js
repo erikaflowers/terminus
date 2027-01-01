@@ -50,6 +50,28 @@ function phoneTop(s) {
   if ($('msg')) renderAsk();
 }
 
+/** The end of the chat on a phone: what she just sent, as a bubble at once, and dots while the agent works. */
+function renderTail() {
+  const el = $('tail'); if (!el || !convo) return;
+  if (!phone()) { setHTML(el, ''); return; }
+  const s = convo.session, low = atBottom(), sending = Act.busy(convo.id + ':send');
+  const waiting = (convo.meta?.queue ?? []).map((x) => x.text?.trim()); // these have their own card
+  const mine = convo.pending.filter((p) => !waiting.includes(p.text.trim())), working = s?.state === 'working' && !s.restarting;
+  const last = mine[mine.length - 1];
+  const say = !last ? '' : sending ? 'Sending…' : Date.now() - last.at > 20000 ? "Sent, but not in the chat yet. Check the agent's terminal (⋯)." : last.queued || working ? 'Sent. Read after this step.' : 'Sent';
+  const words = (t) => esc(t.replace(/@\/\S*\/\.terminus\/uploads\/\S+/g, '📎').trim());
+  const changed = setHTML(el, mine.map((p) => `<div class="msg-user">${words(p.text)}</div>`).join('') + (say ? `<div class="tail-st">${say}</div>` : '')
+    + (working ? `<div class="typing" role="status" aria-label="${esc(s.agent)} is working"><i></i><i></i><i></i></div>` : ''));
+  if (changed && low) toBottom(false);
+}
+
+/** The box under the chat grows and shrinks (a longer message, a suggestion, a question). Stay at the last bubble if she was there. */
+function keepLow(sc) {
+  let low = true;
+  sc.addEventListener('scroll', () => { low = atBottom(); });
+  new ResizeObserver(() => { if (phone() && low) toBottom(false); }).observe(sc);
+}
+
 const Tray = { el: null };
 /** The status bar lives in here while the tray is open (one element, moved), so its buttons keep working. */
 function openTray() {

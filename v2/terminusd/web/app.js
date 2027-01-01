@@ -572,13 +572,14 @@ function buildConvoShell() {
   $('center').innerHTML = `
     <div class="convo">
       <div class="syncbar" id="syncbar" hidden></div>
-      <div class="scroll" id="scroll"><div class="chat" id="chat"><p class="empty" id="loading">Loading conversation…</p></div></div>
+      <div class="scroll" id="scroll"><div class="chat" id="chat"><p class="empty" id="loading">Loading conversation…</p></div><div class="tail" id="tail"></div></div>
       <button class="jump" id="jump" hidden>↓ New messages</button>
       ${composerHTML(s)}
     </div>`;
   const sc = $('scroll');
   sc.addEventListener('scroll', () => { if (atBottom()) $('jump').hidden = true; if (sc.scrollTop < 80) loadEarlier(); });
   $('jump').onclick = () => toBottom(true);
+  keepLow(sc);
   bindComposer();
 }
 
@@ -606,7 +607,7 @@ async function submit(clear) {
   // The "sent" note goes up before the request: on a slow link the message can show up in the
   // conversation before the request returns, and the note has to be there to match it.
   const pend = /^\s*[\/!]/.test(text) || Act.busy(`${c.id}:send`) ? null : { text, at: Date.now(), queued: c.session?.state === 'working' };
-  if (pend) { c.pending.push(pend); renderPending(); }
+  if (pend) { c.pending.push(pend); renderPending(); if (phone()) { ta.classList.add('gone'); toBottom(false); } }
   try {
     // Locked per session: Enter held down or a double click sends once. The text stays in the box
     // (and in storage) until the host says it was typed.
@@ -621,7 +622,7 @@ async function submit(clear) {
     renderPending(); toBottom(true);
     setTimeout(loadConvo, 400);
   } catch (e) { if (pend) { c.pending = c.pending.filter((p) => p !== pend); renderPending(); } onSendError(e, text, (cl) => submit(cl)); }
-  finally { renderSendState(); ta.focus(); }
+  finally { ta.classList.remove('gone'); renderSendState(); ta.focus(); }
 }
 
 /** Answer a prompt (1–9, Esc) or press a key. Answers lock the whole card until the prompt changes. */
@@ -683,6 +684,7 @@ function renderPending() {
   const el = $('pending-note'); if (!el || !convo) return;
   const now = Date.now();
   convo.pending = convo.pending.filter((p) => now - p.at < 120000);
+  renderTail();
   if (!convo.pending.length) { el.hidden = true; el.innerHTML = ''; return; }
   const p = convo.pending[convo.pending.length - 1];
   const late = now - p.at > 20000;
