@@ -1,6 +1,6 @@
 /* Terminus 2 on a phone. phone.js draws the home list, the chat header and the tray; this file sizes
    everything for a thumb. Loaded last, and all of it is inside the one media query. */
-.insp-x { display: none; }
+.insp-x, .tail { display: none; }
 /* Under 1180px the inspector lies over the button that opened it, so it needs its own way out. */
 @media (min-width: 761px) and (max-width: 1180px) {
   .shell.show-inspector:not(.doc-open) .insp-x { display: block; position: fixed; z-index: 21; top: 10px; right: 16px; font-size: 13px; font-weight: 600; color: var(--accent); }
@@ -65,6 +65,62 @@
   .prompt-card pre { max-height: 30dvh; }
   .prompt-opts .btn { min-height: 42px; flex: 1 1 auto; white-space: normal; text-align: left; }
 
+  /* Bubbles: a chat on a phone reads like texting. Hers are ink on the right, the agent's are grey on the
+     left, in every look; round corners too, even where the look itself is square. */
+  .convo { --round: 1; }
+  .convo .chat { gap: 5px; }
+  .convo .chat > .msg-user, .convo .tail > .msg-user { align-self: flex-end; max-width: 80%; margin-top: 7px; padding: 8px 14px; border: 0; border-radius: 20px; background: var(--text-primary); color: var(--bg-primary); line-height: 1.4; font-size: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .convo .chat > .msg-assistant { position: relative; align-self: flex-start; max-width: 90%; min-width: 0; margin-top: 7px; padding: 9px 14px; border-radius: 20px; background: var(--bg-tertiary); line-height: 1.45; }
+  .convo .chat > .msg-user:not(:has(+ .msg-user)), .convo .tail > .msg-user:not(:has(+ .msg-user)) { border-bottom-right-radius: 6px; }
+  .convo .chat > .msg-assistant:not(:has(+ .msg-assistant)) { border-bottom-left-radius: 6px; }
+  .convo .chat > .msg-user + .msg-user, .convo .chat > .msg-assistant + .msg-assistant, .convo .tail > .msg-user + .msg-user { margin-top: 0; }
+  .convo .chat > .msg-assistant :is(h1, h2, h3) { font-size: 16px; margin: .7em 0 .25em; }
+  .convo .chat > .msg-assistant :is(p, ul, ol) { margin-block: .4em; }
+  .convo .chat > .msg-assistant > :first-child { margin-top: 0; } .convo .chat > .msg-assistant > :last-child { margin-bottom: 0; }
+  .convo .chat > .msg-assistant :not(pre) > code, .convo .chat > .msg-assistant th { background: var(--bg-primary); }
+  .convo .chat > .msg-assistant :is(th, td) { border-color: var(--text-muted); }
+  .msg-files img { border-radius: 12px; }
+  .msg-user .msg-files .att { background: var(--bg-primary); color: var(--text-primary); }
+  .rewind-btn { opacity: .3; }
+  /* The time sits under the last bubble of a run, outside it. */
+  .convo .chat > :is(.msg-user, .msg-assistant)[data-at]:is(.msg-user:not(:has(+ .msg-user)), .msg-assistant:not(:has(+ .msg-assistant))) { margin-bottom: 17px; }
+  .convo .chat > :is(.msg-user, .msg-assistant)[data-at]::after { position: absolute; top: 100%; margin-top: 3px; font: 500 11px/1.2 var(--font-body, inherit); color: var(--text-muted); opacity: 1; white-space: nowrap; }
+  .convo .chat > .msg-user[data-at]::after { right: 6px; } .convo .chat > .msg-assistant[data-at]::after { left: 8px; }
+  .convo .chat > .msg-user:has(+ .msg-user)::after, .convo .chat > .msg-assistant:has(+ .msg-assistant)::after { content: none !important; }
+  /* Steps are a quiet line between bubbles until she opens them. */
+  .convo .chat > .work { align-self: stretch; border: 0; background: none; font-size: 12.5px; }
+  .convo .chat > .work > summary { padding: 6px 8px; gap: 8px; color: var(--text-muted); }
+  .convo .chat > .work .work-t, .convo .chat > .work .work-meta { font-size: 12px; }
+  .convo .chat > .work > .tools { border: 1px solid var(--border-light); border-radius: 12px; }
+  .convo .chat > .divider { justify-content: center; text-align: center; padding: 8px 0 2px; } .convo .chat > .divider::before, .convo .chat > .divider::after { content: none; }
+  /* What's on its way, and the dots */
+  .convo .chat { padding-bottom: 6px; }
+  .tail { display: flex; flex-direction: column; gap: 5px; padding: 0 14px 12px; }
+  .tail-st { align-self: flex-end; padding-right: 6px; font-size: 11px; color: var(--text-muted); }
+  .typing { align-self: flex-start; display: flex; gap: 5px; margin-top: 4px; padding: 13px 15px; border-radius: 20px 20px 20px 6px; background: var(--bg-tertiary); }
+  .typing i { width: 8px; height: 8px; border-radius: 50%; background: var(--text-muted); animation: typing 1.3s ease-in-out infinite; }
+  .typing i:nth-child(2) { animation-delay: .18s; } .typing i:nth-child(3) { animation-delay: .36s; }
+  .pending-note { display: none; }
+  /* The box: a pill with round buttons */
+  .composer-wrap { border-top-color: transparent; }
+  .composer-wrap .composer-box .composer { align-items: flex-end; overflow: hidden; padding: 4px 5px; border-radius: 24px; box-shadow: none; }
+  .composer-wrap .composer-box .composer:not(.side, .bang) { border: 1px solid var(--text-muted); }
+  .composer-wrap .composer-box .composer:not(.side, .bang):focus-within { border-color: var(--text-primary); box-shadow: none; }
+  .composer-box .composer textarea#msg { padding: 8px 2px; line-height: 1.4; }
+  .composer textarea.gone { color: transparent; caret-color: transparent; }
+  .composer-wrap .composer-box .composer:is(.side, .bang):focus-within { box-shadow: none; }
+  .convo .composer-wrap .composer-box .composer .cmp-to { flex: 0 0 calc(100% + 10px); margin: -4px -5px 2px; padding-left: 18px; }
+  .composer .attach-btn { border-radius: 50%; }
+  .ask-pills .ask-seg { border-radius: 999px !important; margin-right: 0; }
+  .composer :is(#send, #stop) { position: relative; flex: none; display: grid; place-items: center; width: 38px; height: 38px; min-height: 38px; margin: 1px 0 1px 2px; padding: 0; border: 1px solid transparent; border-radius: 50%; font-size: 0; }
+  .composer #stop { border-color: currentColor; }
+  .composer #stop[hidden] { display: none; }
+  .composer :is(#send, #stop)::after { content: ''; position: absolute; inset: -5px -3px; } /* a finger needs 44 */
+  .composer #send.is-traversing { opacity: .55; }
+  .composer :is(#send, #stop):is(.is-traversing, .is-settling)::after { width: auto; height: auto; margin: 0; border: 0; background: none; animation: none; }
+  .composer #send::before { content: ''; position: absolute; inset: 0; margin: auto; width: 18px; height: 18px; background: currentColor; clip-path: polygon(50% 0, 100% 50%, 86% 64%, 60% 38%, 60% 100%, 40% 100%, 40% 38%, 14% 64%, 0 50%); }
+  .composer #stop::before { content: ''; position: absolute; inset: 0; margin: auto; width: 12px; height: 12px; border-radius: 2px; background: currentColor; }
+
   /* Tray */
   .tray-back { position: fixed; inset: 0; z-index: 40; background: rgba(0, 0, 0, .4); display: flex; align-items: flex-end; }
   .tray { width: 100%; background: var(--bg-card); border-top: 1px solid var(--border); padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 14px; }
@@ -110,3 +166,5 @@
   table.projects td:empty { display: none; }
   .fx-item .btn { min-height: 40px; }
 }
+@keyframes typing { 0%, 60%, 100% { opacity: .35; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .typing i { animation: none !important; } }

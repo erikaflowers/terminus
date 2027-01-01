@@ -276,7 +276,7 @@ function renderStatus() {
     let h = '';
     if (rst) h += rst.step === 'failed' ? `<span class="boxwarn">Restart didn't finish: ${esc(rst.error || '')}</span>`
       : `<span class="spin-txt"><span class="spinner"></span>${rst.step === 'exiting' ? 'Restarting: closing Claude Code…' : 'Restarting: updating Claude Code and starting it again. A big update can take a few minutes.'}</span>`;
-    else if (ch?.spinner && convo.session?.state === 'working') h += `<span class="spin-txt"><span class="spinner"></span>${esc(ch.spinner)}</span>`;
+    else if (ch?.spinner && convo.session?.state === 'working' && !phone()) h += `<span class="spin-txt"><span class="spinner"></span>${esc(ch.spinner)}</span>`;
     if (rst) { /* the box is ours while it restarts */ }
     else if (ch?.input?.text) h += `<span class="boxwarn${Act.cls(sid + ':box')}">The terminal's input box has text: <code>${esc(ch.input.text.length > 80 ? ch.input.text.slice(0, 79) + '…' : ch.input.text)}</code>
       <button class="btn sm ghost" data-box="pull" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Move it here</button><button class="btn sm ghost" data-box="clear" ${Act.busy(sid + ':box') ? 'disabled' : ''}>Clear it</button></span>`;
@@ -625,6 +625,7 @@ function bindComposer() {
   termOpen = false; termAuto = false; clearInterval(termTimer); closePalette();
   autosize();
   ta.addEventListener('input', composerInput);
+  ta.addEventListener('input', () => ta.classList.remove('gone')); // typing the next one while the last is on its way
   ta.addEventListener('keydown', composerKeydown);
   ta.addEventListener('blur', () => setTimeout(closePalette, 150));
   ta.addEventListener('click', () => { if (pal.open) updatePalette(); });

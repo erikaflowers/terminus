@@ -144,7 +144,7 @@ export async function answer(id: string, given: { option?: string; text?: string
   const now = host.ask(a.sid);
   if (now?.key !== a.key) throw gone(`${a.agent} isn't waiting on that any more. Nothing was sent.`);
   a.answering = true;
-  try { await host.answer(a, text ? { text } : { option: opt!.n }); }
+  try { await host.answer(a, text ? { text } : { option: opt!.n }, from); }
   finally { delete a.answering; }
   const said = text ? `You said: ${text.length > 200 ? text.slice(0, 199) + '…' : text}` : `You chose: ${opt!.label}`;
   close(a, said); save();
